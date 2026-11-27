@@ -32,6 +32,26 @@ jobs:
       - name: Examples
         run: npm run examples
 
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        rust: [stable]
+        include:
+          - os: ubuntu-latest
+            rust: '1.87.0'
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: cargo +${{ matrix.rust }} test --all-targets
+      - run: cargo +${{ matrix.rust }} test --doc
+      - run: cargo +${{ matrix.rust }} package
+
   native-c:
     runs-on: ${{ matrix.os }}
     strategy:

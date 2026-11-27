@@ -1,6 +1,6 @@
 # API reference
 
-tmmcore has the same calls in JavaScript, Python and C. The R/T, derivative, needle, phase and monitoring calls take a stack, a wavelength in nm or, in a grid call, a list of them, and options. The grid calls are `depositionSpectra`, `growingStack` and the calls whose names end in `Spectrum`, `_spectrum` in Python and C. Each call below has a tab for each language; choosing a language in one tab switches every tab on the page.
+tmmcore has the same calls in JavaScript, Python, C and Rust. The R/T, derivative, needle, phase and monitoring calls take a stack, a wavelength in nm or, in a grid call, a list of them, and options. The grid calls are `depositionSpectra`, `growingStack` and the calls whose names end in `Spectrum`, `_spectrum` in Python, C and Rust. Each call below has a tab for each language; choosing a language in one tab switches every tab on the page.
 
 === "JavaScript"
 
@@ -58,20 +58,28 @@ tmmcore has the same calls in JavaScript, Python and C. The R/T, derivative, nee
     double R = (s[0] + p[0]) / 2;                       /* natural light */
     ```
 
-| JavaScript | Python | C | Returns |
-|---|---|---|---|
-| [`rta`, `rtaSpectrum`](#r-t-and-a) | `rta`, `rta_spectrum` | `tmm_rta`, `tmm_rta_spectrum` | R, T and A |
-| [`jacobian`, `jacobianSpectrum`](#thickness-derivatives) | `jacobian`, `jacobian_spectrum` | `tmm_jacobian`, `tmm_jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
-| [`hessian`, `hessianSpectrum`](#thickness-derivatives) | `hessian`, `hessian_spectrum` | `tmm_hessian`, `tmm_hessian_spectrum` | the same, and the second derivatives |
-| [`needleScan`, `needleScanSpectrum`](#needle-scan) | `needle_scan`, `needle_scan_spectrum` | `tmm_needle_scan`, `tmm_needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |
-| [`phase`, `phaseSpectrum`](#phase-gd-gdd-and-tod) | `phase`, `phase_spectrum` | `tmm_phase`, `tmm_phase_spectrum` | phase, GD, GDD and TOD of r and t |
-| [`phaseJacobian`, `phaseJacobianSpectrum`](#phase-gd-gdd-and-tod) | `phase_jacobian`, `phase_jacobian_spectrum` | `tmm_phase_jacobian`, `tmm_phase_jacobian_spectrum` | the same, and their thickness derivatives |
-| [`jetConstant` … `jetIsFinite`](#jet-arithmetic) | `jet_constant` … `jet_is_finite` | `tmm_jet_constant` … `tmm_jet_is_finite` | Taylor-jet arithmetic, which builds the dispersive indices the phase calls take |
-| [`monitorCurve`, `depositionSpectra`, `growingStack`](#monitoring-and-deposition) | `monitor_curve`, `deposition_spectra`, `growing_stack` | `tmm_monitor_curve`, `tmm_deposition_spectra`, `tmm_growing_stack_create` | R and T in s and p while the layers are deposited |
+=== "Rust"
+
+    ```rust
+    --8<-- "rust/examples/quarter_wave.rs"
+    ```
+
+| JavaScript | Python | C | Rust | Returns |
+|---|---|---|---|---|
+| [`rta`, `rtaSpectrum`](#r-t-and-a) | `rta`, `rta_spectrum` | `tmm_rta`, `tmm_rta_spectrum` | `rta`, `rta_spectrum` | R, T and A |
+| [`jacobian`, `jacobianSpectrum`](#thickness-derivatives) | `jacobian`, `jacobian_spectrum` | `tmm_jacobian`, `tmm_jacobian_spectrum` | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
+| [`hessian`, `hessianSpectrum`](#thickness-derivatives) | `hessian`, `hessian_spectrum` | `tmm_hessian`, `tmm_hessian_spectrum` | `hessian`, `hessian_spectrum` | the same, and the second derivatives |
+| [`needleScan`, `needleScanSpectrum`](#needle-scan) | `needle_scan`, `needle_scan_spectrum` | `tmm_needle_scan`, `tmm_needle_scan_spectrum` | `needle_scan`, `needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |
+| [`phase`, `phaseSpectrum`](#phase-gd-gdd-and-tod) | `phase`, `phase_spectrum` | `tmm_phase`, `tmm_phase_spectrum` | `phase`, `phase_spectrum` | phase, GD, GDD and TOD of r and t |
+| [`phaseJacobian`, `phaseJacobianSpectrum`](#phase-gd-gdd-and-tod) | `phase_jacobian`, `phase_jacobian_spectrum` | `tmm_phase_jacobian`, `tmm_phase_jacobian_spectrum` | `phase_jacobian`, `phase_jacobian_spectrum` | the same, and their thickness derivatives |
+| [`jetConstant` … `jetIsFinite`](#jet-arithmetic) | `jet_constant` … `jet_is_finite` | `tmm_jet_constant` … `tmm_jet_is_finite` | `Jet` methods and operators | Taylor-jet arithmetic, which builds the dispersive indices the phase calls take |
+| [`monitorCurve`, `depositionSpectra`, `growingStack`](#monitoring-and-deposition) | `monitor_curve`, `deposition_spectra`, `growing_stack` | `tmm_monitor_curve`, `tmm_deposition_spectra`, `tmm_growing_stack_create` | `monitor_curve`, `deposition_spectra`, `growing_stack` | R and T in s and p while the layers are deposited |
 
 In JavaScript the calls also run on a [WebAssembly instance](#webassembly). [Python](python.md) covers installing the package and what is particular to it, and [C](#c) building the kernel into a program. The sign and phase conventions are in [Getting started](getting-started.md#conventions).
 
 ## Arguments
+
+In Rust, a `Stack` borrows its layers. Its indices are `Complex64` for point power calls or `Jet` for phase. For grid calls, wrap each index in `GridValues::Constant` or `GridValues::Samples`. Power options use `RtaOptions`; phase options use `PhaseOptions` and `PhaseIncidence::Angle` or `PhaseIncidence::Sine`. Calls return a `Result` with a `TmmError` identifying a malformed numerical input.
 
 ### The stack
 
@@ -201,6 +209,10 @@ Each call below gives the layout of what it returns. `N`, where a result has it,
 
     `out` takes R, T and A.
 
+=== "Rust"
+
+    `rta(&stack, wavelength_nm, options)` returns `Rta` with `reflectance`, `transmittance` and `absorptance`. Use `RtaOptions::default()` for normal incidence and the s/p mean.
+
 **Returns** `R`, `T` and `A`: reflectance, transmittance into the substrate, and the absorptance of the layers, each a fraction of the incident irradiance.
 
 $A$ is the net irradiance entering the front of the stack less the irradiance leaving it into the substrate (Macleod, Eq. 2.120), so it is what the layers absorb. With a transparent incident medium $R + T + A = 1$ by construction, so the sum is no check on the calculation.
@@ -244,6 +256,10 @@ R, T and A over a wavelength grid, s and p in one pass.
 
     It takes no `pol` and writes s and p, `nLam` values to each output.
 
+=== "Rust"
+
+    `rta_spectrum(&stack, wavelengths_nm, options)` returns `RtaSpectrum`. Its `rta` field holds the requested channels, and `s` and `p` hold the individual polarizations. Use `GridValues` for the indices and the angle.
+
 **Returns** `R`, `T` and `A` for the `pol` asked, and the s and p values they come from: `Rs`, `Ts`, `As`, `Rp`, `Tp` and `Ap`.
 
 ## Thickness derivatives
@@ -283,6 +299,10 @@ They line up with the layers as given. A layer of zero thickness keeps its deriv
 
     `base` takes R, T and A.
 
+=== "Rust"
+
+    `jacobian(&stack, wavelength_nm, options)` returns `Jacobian`. Its `rta` field holds the powers, and `d_reflectance`, `d_transmittance` and `d_absorptance` have one derivative per layer.
+
 **Returns** `R`, `T`, `A` and `N`, and `dRdd`, `dTdd` and `dAdd`, the derivatives in each layer's thickness, `N` values each.
 
 The spectrum comes with its derivatives, so a Gauss-Newton or Levenberg-Marquardt step costs one evaluation rather than $N + 1$. See the [refinement example](examples.md#refinement-with-the-analytic-jacobian).
@@ -314,6 +334,10 @@ The Jacobian at every wavelength of a grid.
     ```
 
     The derivatives are nLam × N, `[wavelength][layer]`, and `base` takes R, T and A at each wavelength, nLam × 3.
+
+=== "Rust"
+
+    `jacobian_spectrum(&stack, wavelengths_nm, options)` returns `JacobianSpectrum`. Its derivative arrays use wavelength-major order, with layer `k` at wavelength `i` at `i * n_layers + k`.
 
 **Returns** R, T and A over the grid, `dRdd`, `dTdd` and `dAdd` with nLam × N values each, and `N`.
 
@@ -351,6 +375,10 @@ The Jacobian at every wavelength of a grid.
 
     The second derivatives are `N` × `N`, row-major.
 
+=== "Rust"
+
+    `hessian(&stack, wavelength_nm, options)` returns `Hessian` with a `jacobian` and `d2_reflectance`, `d2_transmittance` and `d2_absorptance`. Each second-derivative array is a row-major square matrix.
+
 **Returns** the fields of `jacobian`, and the second derivatives `d2Rdd`, `d2Tdd` and `d2Add`, N × N each and symmetric. The cost is $O(N^2)$ small-matrix operations. See the [tolerance example](examples.md#what-thickness-errors-cost-from-the-exact-hessian).
 
 ### `hessianSpectrum`
@@ -381,6 +409,10 @@ The Hessian at every wavelength of a grid.
     ```
 
     The second derivatives are nLam × N × N, `[wavelength][layer][layer]`.
+
+=== "Rust"
+
+    `hessian_spectrum(&stack, wavelengths_nm, options)` returns `HessianSpectrum`. Its `jacobian` is in wavelength order and each second-derivative array is wavelength-major, with a row-major matrix per wavelength.
 
 **Returns** the fields of `jacobianSpectrum`, and `d2Rdd`, `d2Tdd` and `d2Add` with nLam × N × N values each.
 
@@ -427,6 +459,10 @@ The derivatives of R, T and A for inserting a layer of zero thickness of a candi
 
     `base` takes R, T and A. `gaps` is (N + 1) × nCand × 3, `[position][candidate][dR, dT, dA]`. `intra` is N × nFrac × nCand × 3, `[layer][fraction][candidate][dR, dT, dA]`, and is not written when `nFrac` is 0.
 
+=== "Rust"
+
+    `needle_scan(&stack, wavelength_nm, options)` takes `NeedleOptions`. Use `NeedleOptions::new(&candidates)` for the interfaces, or also set `fractions` to scan inside layers. The result holds `rta`, `gaps[interface][candidate]` and `intra[layer][fraction][candidate]`.
+
 **Returns** `R`, `T`, `A`, `gaps`, `intra` and `N`.
 
 - `gaps` holds `dR`, `dT` and `dA`, per nm of needle, for each candidate at each of the $N + 1$ interfaces: 0 is in front of the first layer and `N` against the substrate. Insert where the derivative of your merit function is negative.
@@ -463,6 +499,10 @@ The needle scan at every wavelength of a grid, where a candidate's `n` and `k` m
     ```
 
     The outputs are those of `tmm_needle_scan` at each wavelength in turn: `base` nLam × 3, `gaps` nLam × (N + 1) × nCand × 3 and `intra` nLam × N × nFrac × nCand × 3.
+
+=== "Rust"
+
+    `needle_scan_spectrum(&stack, wavelengths_nm, options)` returns one `NeedleScan` per wavelength. Candidate indices use `GridValues::Constant` or `GridValues::Samples`.
 
 **Returns** R, T and A over the grid, `gaps`, `intra` and `N`.
 
@@ -507,6 +547,10 @@ GD, GDD and TOD are exact frequency derivatives at the wavelength asked, from th
 
     `omega` is the angular frequency at `lambda`, from `tmm_omega_from_lambda_nm`. `out` takes 10 values: the phase in radians, GD, GDD, TOD and the squared magnitude of r, then the same of t, all five NaN for a side that is `null`.
 
+=== "Rust"
+
+    `phase(&stack, wavelength_nm, options)` takes a `Stack<Jet>` and `PhaseOptions`. It returns `PhaseDispersion` with `r` and `t`. A side whose phase is undefined is `None`.
+
 **Returns** the phase, GD, GDD, TOD and squared magnitude of `r` and of `t`, in the units of [Units and signs](#units-and-signs). A side is `null`, `None` in Python, where that coefficient is exactly zero and has no phase.
 
 Both are also `null` at the exact critical angle of a layer, and at the substrate's critical angle in p. At the substrate's critical angle in s the phase and the squared magnitude come back, and GD, GDD and TOD are NaN.
@@ -538,6 +582,10 @@ Both are also `null` at the exact critical angle of a layer, and at the substrat
     ```
 
     `omegas` is the angular frequency at each wavelength, and `out` takes the 10 values of `tmm_phase` at each, nLam × 10.
+
+=== "Rust"
+
+    `phase_spectrum(&stack, wavelengths_nm, options)` takes a `SpectralStack<Jet>` and `PhaseGridOptions`. It returns one `PhaseDispersion` per wavelength, with `None` for an undefined side.
 
 **Returns** `r` and `t`, each value with one entry per wavelength, NaN where the coefficient vanishes.
 
@@ -578,6 +626,10 @@ The phase quantities and their exact derivatives in every layer's thickness.
 
     `out` is that of `tmm_phase`. `deriv` is 2 × 5 × N, `[side][quantity][layer]`: r, then t, and for each the derivatives of the phase in degrees, GD, GDD, TOD and the log of the squared magnitude.
 
+=== "Rust"
+
+    `phase_jacobian(&stack, wavelength_nm, options)` returns `PhaseJacobian`. Each defined side holds its phase quantities and a `derivatives` value with one entry per layer for each quantity.
+
 **Returns** the fields of `phase`, and the derivatives of the phase in degrees, GD, GDD and TOD, and of ln |r|² or ln |t|², the relative change in intensity, `N` values each. The derivatives line up with the layers as in the [thickness derivatives](#thickness-derivatives), and a GDD fit costs one evaluation per step rather than $N + 1$.
 
 ### `phaseJacobianSpectrum`
@@ -608,6 +660,10 @@ The phase quantities and their exact derivatives in every layer's thickness.
     ```
 
     `out` is that of `tmm_phase_spectrum`, and `deriv` takes the `deriv` of `tmm_phase_jacobian` at each wavelength, nLam × 2 × 5 × N.
+
+=== "Rust"
+
+    `phase_jacobian_spectrum(&stack, wavelengths_nm, options)` returns one `PhaseJacobian` per wavelength. Each defined side has derivative arrays in layer order.
 
 **Returns** `r` and `t`, each the five values of `phaseSpectrum` and the five derivatives with nLam × N values each.
 
@@ -764,8 +820,8 @@ The phase calls differentiate with respect to the angular frequency $\omega = 2\
 
 | | |
 |---|---|
-| `omegaFromLambdaNm(lambda_nm)` | angular frequency in rad/fs; `omega_from_lambda_nm` in Python, which also takes an array, and `tmm_omega_from_lambda_nm(lambda_nm, count, out)` in C |
-| `C_NM_PER_FS` | the speed of light in vacuum, 299.792458 nm/fs; JavaScript only |
+| `omegaFromLambdaNm(lambda_nm)` | angular frequency in rad/fs; `omega_from_lambda_nm` in Rust and Python, and `tmm_omega_from_lambda_nm(lambda_nm, count, out)` in C. Python and C also take arrays. |
+| `C_NM_PER_FS` | the speed of light in vacuum, 299.792458 nm/fs, exported in JavaScript and Rust |
 
 tmmcore uses $\tilde n = n + ik$ with $e^{-i\omega t}$, the complex conjugate of Macleod's convention. The phase is $\phi$ in Macleod's convention, the negative of the argument of $r$ or $t$ as tmmcore computes them, and GD, GDD and TOD are $-d\phi/d\omega$, $-d^2\phi/d\omega^2$ and $-d^3\phi/d\omega^3$, as he defines them. So all of them equal his. Positive GDD means the red end of a pulse arrives first.
 
@@ -775,20 +831,20 @@ $r_p$ has the sign of thin-film practice, $r_p = r_s$ at normal incidence. [Conv
 
 A jet is four complex numbers: in JavaScript four `[re, im]` pairs, in Python a complex array of shape (4,), and in C 8 doubles. These calls are lower level than the ones above and may change between versions.
 
-| | JavaScript | Python | C |
-|---|---|---|---|
-| a constant: the value, with zero derivatives | `jetConstant(value, imaginary?)` | `jet_constant(value, imaginary=0.0)` | `tmm_jet_constant(value, imaginary, count, out)` |
-| a jet from plain derivatives, applying the factorials | `jetFromDerivatives(value, first?, second?, third?)` | `jet_from_derivatives(value, first=0.0, second=0.0, third=0.0)` | `tmm_jet_from_derivatives(derivatives, count, out)`, `derivatives` `count` × 8 |
-| the plain derivatives `[f, f', f'', f''']` back | `jetDerivatives(jet)` | `jet_derivatives(jet)` | `tmm_jet_derivatives(jets, count, out)` |
-| arithmetic | `jetAdd`, `jetSubtract`, `jetMultiply`, `jetDivide`, `jetReciprocal` | `jet_add`, `jet_subtract`, `jet_multiply`, `jet_divide`, `jet_reciprocal` | `tmm_jet_add`, `tmm_jet_subtract`, `tmm_jet_multiply`, `tmm_jet_divide`, `tmm_jet_reciprocal` |
-| every order times a real number | `jetScale(jet, scalar)` | `jet_scale(jet, scalar)` | `tmm_jet_scale(jets, scalar, count, out)` |
-| elementary functions | `jetSqrt`, `jetExp`, `jetLog`, `jetPower`, `jetSin`, `jetCos`, `jetSinCos` | `jet_sqrt`, `jet_exp`, `jet_log`, `jet_power`, `jet_sin`, `jet_cos`, `jet_sin_cos` | `tmm_jet_sqrt`, `tmm_jet_exp`, `tmm_jet_log`, `tmm_jet_power`, `tmm_jet_sin`, `tmm_jet_cos`, `tmm_jet_sin_cos` |
-| the chain rule, for a function known through its derivatives | `jetCompose(value, [f', f'', f'''], xJet)` | `jet_compose(value, derivatives, x)` | `tmm_jet_compose(value, derivatives, x, count, out)`, `derivatives` `count` × 3 |
-| λ as a jet in ω, the usual starting point | `wavelengthOmegaJet(wavelength, omega)` | `wavelength_omega_jet(wavelength, omega)` | `tmm_wavelength_omega_jet(wavelength, omega, count, out)` |
-| the real part, order by order | `jetRealPart(jet)` | `jet_real_part(jet)` | `tmm_jet_real_part(jets, count, out)` |
-| a real jet and an imaginary jet combined into one complex jet | `jetWithImaginaryPart(realJet, imaginaryJet)` | `jet_with_imaginary_part(real_jet, imaginary_jet)` | `tmm_jet_with_imaginary_part(realJets, imaginaryJets, count, out)` |
-| guards | `jetClampImaginary`, `jetClampRealMinimum`, `jetIsFinite` | `jet_clamp_imaginary`, `jet_clamp_real_minimum`, `jet_is_finite` | `tmm_jet_clamp_imaginary`, `tmm_jet_clamp_real_minimum`, `tmm_jet_is_finite` |
-| the highest order, 3 | `JET_ORDER` | | |
+| | JavaScript | Python | C | Rust |
+|---|---|---|---|---|
+| a constant: the value, with zero derivatives | `jetConstant(value, imaginary?)` | `jet_constant(value, imaginary=0.0)` | `tmm_jet_constant(value, imaginary, count, out)` | `Jet::constant(value)` |
+| a jet from plain derivatives, applying the factorials | `jetFromDerivatives(value, first?, second?, third?)` | `jet_from_derivatives(value, first=0.0, second=0.0, third=0.0)` | `tmm_jet_from_derivatives(derivatives, count, out)`, `derivatives` `count` × 8 | `Jet::from_derivatives(value, first, second, third)` |
+| the plain derivatives `[f, f', f'', f''']` back | `jetDerivatives(jet)` | `jet_derivatives(jet)` | `tmm_jet_derivatives(jets, count, out)` | `jet.derivatives()` |
+| arithmetic | `jetAdd`, `jetSubtract`, `jetMultiply`, `jetDivide`, `jetReciprocal` | `jet_add`, `jet_subtract`, `jet_multiply`, `jet_divide`, `jet_reciprocal` | `tmm_jet_add`, `tmm_jet_subtract`, `tmm_jet_multiply`, `tmm_jet_divide`, `tmm_jet_reciprocal` | `+`, `-`, `*`, `/`, `jet.reciprocal()` |
+| every order times a real number | `jetScale(jet, scalar)` | `jet_scale(jet, scalar)` | `tmm_jet_scale(jets, scalar, count, out)` | `jet.scale(scalar)` |
+| elementary functions | `jetSqrt`, `jetExp`, `jetLog`, `jetPower`, `jetSin`, `jetCos`, `jetSinCos` | `jet_sqrt`, `jet_exp`, `jet_log`, `jet_power`, `jet_sin`, `jet_cos`, `jet_sin_cos` | `tmm_jet_sqrt`, `tmm_jet_exp`, `tmm_jet_log`, `tmm_jet_power`, `tmm_jet_sin`, `tmm_jet_cos`, `tmm_jet_sin_cos` | `sqrt`, `exp`, `ln`, `powf`, `sin`, `cos`, `sin_cos` |
+| the chain rule, for a function known through its derivatives | `jetCompose(value, [f', f'', f'''], xJet)` | `jet_compose(value, derivatives, x)` | `tmm_jet_compose(value, derivatives, x, count, out)`, `derivatives` `count` × 3 | `Jet::compose(value, [first, second, third], &x)` |
+| λ as a jet in ω, the usual starting point | `wavelengthOmegaJet(wavelength, omega)` | `wavelength_omega_jet(wavelength, omega)` | `tmm_wavelength_omega_jet(wavelength, omega, count, out)` | `Jet::wavelength_of_omega(wavelength, omega)` |
+| the real part, order by order | `jetRealPart(jet)` | `jet_real_part(jet)` | `tmm_jet_real_part(jets, count, out)` | `jet.real_part()` |
+| a real jet and an imaginary jet combined into one complex jet | `jetWithImaginaryPart(realJet, imaginaryJet)` | `jet_with_imaginary_part(real_jet, imaginary_jet)` | `tmm_jet_with_imaginary_part(realJets, imaginaryJets, count, out)` | `Jet::with_imaginary_part(&real, &imaginary)` |
+| guards | `jetClampImaginary`, `jetClampRealMinimum`, `jetIsFinite` | `jet_clamp_imaginary`, `jet_clamp_real_minimum`, `jet_is_finite` | `tmm_jet_clamp_imaginary`, `tmm_jet_clamp_real_minimum`, `tmm_jet_is_finite` | `clamp_imaginary`, `clamp_real_minimum`, `is_finite` |
+| the highest order, 3 | `JET_ORDER` | | | `JET_ORDER` |
 
 `jetSinCos` returns `{ sine, cosine }`, `jet_sin_cos` a dict of the same, and `tmm_jet_sin_cos` writes two arrays. A Python call takes arrays of jets and of real numbers and [broadcasts](python.md#jets) them. A C call applies its operation to `count` jets laid end to end, and a real argument that goes with each jet, such as the factor of `tmm_jet_scale`, is an array of `count`; an output may be the same array as an input of its shape. `tmm_jet_is_finite` writes an `int` per jet.
 
@@ -837,6 +893,10 @@ The signal of one layer growing on a finished stack, at one wavelength, for each
 
     `base` holds the `NB` layers of the finished stack as `layers` does in `tmm_rta`.
 
+=== "Rust"
+
+    `monitor_curve(&stack, wavelength_nm, options)` takes `MonitorOptions { angle_deg, top, thicknesses_nm }`. It returns a `MonitorSample` for each thickness, in input order. Each sample has `s` and `p`, each with `reflectance`, `transmittance` and `reverse_reflectance`.
+
 The finished stack's matrix is built once, and each thickness then costs one 2×2 product, so a whole monitoring curve is one call: the incremental control algorithm of Tikhonravov and Trubetskov, *Appl. Opt.* **44**, 6877 (2005).
 
 **Returns** `Rs`, `Ts`, `Rp`, `Tp`, `Rrs` and `Rrp`, each with one value per thickness.
@@ -870,6 +930,10 @@ The spectrum after each layer of a deposition run, in one call. The layers are d
     ```
 
     It takes the layers in the order they are deposited, the one against the substrate first: `matNK` and `thick` hold the layers of the stack in reverse. Each output is N × nLam, `[step][wavelength]`. It returns 1, or 0 with the outputs untouched when it could not allocate its working memory.
+
+=== "Rust"
+
+    `deposition_spectra(&stack, wavelengths_nm, angle_deg)` takes a constant or sampled angle as `GridValues<f64>`. It returns `Vec<Vec<MonitorSample>>` indexed by deposition step, then wavelength.
 
 **Returns** `Rs`, `Ts`, `Rp`, `Tp`, `Rrs` and `Rrp` with N × nLam values each: after `k + 1` layers, the last `k + 1` of the stack's layers. A layer of zero thickness repeats the spectrum before it.
 
@@ -918,6 +982,12 @@ It returns a handle with three calls. One sets the growing layer's index, given 
     ```
 
     `tmm_growing_stack_create` takes the finished stack as `tmm_rta_spectrum` takes a stack, with `NB` the number of its layers. It copies what it keeps, and returns `NULL` if it cannot allocate. `ngNK` is the growing layer's index at each wavelength, `nLam` × 2. `tmm_growing_stack_sample` writes `nLam` values to each output and returns 1, or 0 with nothing written when `d > 0` comes before `tmm_growing_stack_set_top`.
+
+=== "Rust"
+
+    `growing_stack(&stack, wavelengths_nm, angle_deg)` returns a `GrowingStack`. Call `set_top` with the growing index as `GridValues<Complex64>` before sampling a positive thickness.
+
+    `sample(thickness_nm)` returns one `MonitorSample` per wavelength. `sample_into(thickness_nm, &mut out)` reuses the output vector. Dropping the handle releases its storage.
 
 ## C
 

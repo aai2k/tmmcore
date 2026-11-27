@@ -8,6 +8,8 @@ npm install tmmcore
 
 The WebAssembly binary ships prebuilt, so nothing is compiled at install time. For Python, `pip install tmmcore`; see [Python](python.md).
 
+For Rust, `cargo add tmmcore`. See [Rust](rust.md) for a complete program.
+
 ## Conventions
 
 Check these before comparing results with another code.

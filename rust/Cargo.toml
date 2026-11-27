@@ -1,0 +1,25 @@
+[package]
+name = "tmmcore"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "Transfer-matrix method for multilayer thin-film optics with exact derivatives, phase dispersion and deposition monitoring."
+license = "MIT"
+repository = "https://github.com/aai2k/tmmcore"
+homepage = "https://aai2k.github.io/tmmcore/"
+documentation = "https://docs.rs/tmmcore"
+readme = "README.md"
+keywords = ["optics", "thin-film", "transfer-matrix", "multilayer", "coating"]
+categories = ["science", "mathematics"]
+include = ["src/**", "examples/**", "tests/**", "README.md", "LICENSE"]
+
+[dependencies]
+num-complex = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -20,7 +20,7 @@ Takes a stack of layers and returns reflectance, transmittance and absorptance f
 
 It also computes phase, group delay, GDD and third-order dispersion, by carrying the same matrix in third-order Taylor arithmetic. They are exact frequency derivatives, so they do not depend on the wavelength grid and there is no finite-difference step to tune, and their thickness derivatives come from the same call.
 
-Ships as JavaScript, as C, as a WebAssembly build of the C, and as a Python package on the same C. The JavaScript has no dependencies and works on import. WebAssembly is opt-in and, over a wavelength grid, about an order of magnitude faster than the JavaScript.
+The kernel is available in JavaScript, C, Python, WebAssembly and Rust. The JavaScript has no dependencies and works on import. WebAssembly is opt-in and, over a wavelength grid, about an order of magnitude faster than the JavaScript.
 
 ## Install
 
@@ -29,6 +29,8 @@ npm install tmmcore
 ```
 
 The WebAssembly binary ships prebuilt, so nothing is compiled at install time. For Python, `pip install tmmcore`; see [Python](https://aai2k.github.io/tmmcore/python/).
+
+For Rust, `cargo add tmmcore`. See the [crate README](./rust/README.md) and [Rust documentation on docs.rs](https://docs.rs/tmmcore).
 
 ## Use
 

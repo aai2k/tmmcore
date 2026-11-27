@@ -31,3 +31,7 @@ python/tests/reference.json
 *.egg-info/
 dist/
 wheelhouse/
+
+# Local Rust build output and lock file
+rust/target/
+rust/Cargo.lock

@@ -1,0 +1,4 @@
+config_version = "0"
+
+exclude_patterns = ["rust/target/**", "rust/tests/data/**"]
+test_patterns = ["tests/**", "rust/tests/**", "python/tests/**"]

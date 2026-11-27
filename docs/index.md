@@ -28,6 +28,10 @@ Takes a stack of layers and returns reflectance, transmittance and absorptance f
 
     The kernel needs only libm and compiles as one file.
 
+-   __Rust__
+
+    A native Rust crate with typed stacks, spectra and Taylor jets. See [Rust](rust.md).
+
 -   __Checkable__
 
     Four commands, needing only Node, rerun the accuracy checks in [Validation](validation.md).

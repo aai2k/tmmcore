@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.1.0
+
+- First Rust crate with the shared power, thickness-derivative, needle, phase and deposition calls.
+- Adds Rust examples and comparisons with the JavaScript and C kernels.
+
 ## [0.5.1] - 2026-11-09
 
 ### Added

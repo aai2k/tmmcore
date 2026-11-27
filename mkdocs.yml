@@ -87,6 +87,7 @@ nav:
   - Getting started: getting-started.md
   - API reference: api.md
   - Python: python.md
+  - Rust: rust.md
   - Python examples:
       - python-examples/01_quarter_wave.py
       - python-examples/02_ar_spectrum.py
