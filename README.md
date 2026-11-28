@@ -10,7 +10,7 @@
 
 **Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives.**
 
-[![npm](https://img.shields.io/npm/v/tmmcore)](https://www.npmjs.com/package/tmmcore) [![PyPI](https://img.shields.io/pypi/v/tmmcore)](https://pypi.org/project/tmmcore/) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![npm](https://img.shields.io/npm/v/tmmcore)](https://www.npmjs.com/package/tmmcore) [![PyPI](https://img.shields.io/pypi/v/tmmcore)](https://pypi.org/project/tmmcore/) [![crates.io](https://img.shields.io/crates/v/tmmcore)](https://crates.io/crates/tmmcore) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 **[Documentation](https://aai2k.github.io/tmmcore/)** · **[Getting started](https://aai2k.github.io/tmmcore/getting-started/)** · **[API](https://aai2k.github.io/tmmcore/api/)** · **[Python](https://aai2k.github.io/tmmcore/python/)** · **[Validation](https://aai2k.github.io/tmmcore/validation/)**
 
