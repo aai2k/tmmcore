@@ -8,6 +8,9 @@ keyword options:
     rta, rta_spectrum                           R, T and A
     rta_mixed, rta_spectrum_mixed               R, T and A with a separate mask of incoherent layers
     rta_spectrum_polarized                      coherent R, T and A for one polarization
+    coefficients                               complex r and t, incident admittance and R, T and A
+    interface_admittances                      admittance at every interface and each layer's phase
+    field_profile                              electric field intensity against depth
     jacobian, jacobian_spectrum                 with their thickness derivatives
     hessian, hessian_spectrum                   and the second derivatives
     needle_scan, needle_scan_spectrum           their derivatives for a thin layer inserted
@@ -30,8 +33,8 @@ list of booleans, one per layer, after the stack. All other calls require
 coherent layers. `angle` is the angle of incidence in degrees from the normal,
 0 when left out. `pol` is "s", "p" or "avg" (the default, the mean of the two)
 in the R/T, derivative and needle calls. rta_spectrum_polarized requires
-"s" or "p" at any angle. The phase calls take "s" or "p" and may leave
-it out at normal incidence, where the two are the same. In
+"s" or "p" at any angle. The phase, coefficient, admittance and field calls
+take "s" or "p" and may leave it out at normal incidence. In
 place of `angle` the phase calls take `sine`, the sine of the angle of
 incidence as a jet. The needle calls take `candidates`, the materials they try
 inserting, each an index given as a medium is, and `fractions`, where inside
@@ -60,6 +63,7 @@ from .jet import (
     jet_power, jet_real_part, jet_reciprocal, jet_scale, jet_sin, jet_sin_cos, jet_sqrt, jet_subtract,
     jet_with_imaginary_part, wavelength_omega_jet,
 )
+from .optics import coefficients, field_profile, interface_admittances
 from .phase import (
     coefficient_jets, coefficient_phase_dispersion, coefficient_phase_thickness_derivatives,
     coefficient_thickness_jets, omega_from_lambda_nm, phase, phase_jacobian, phase_jacobian_spectrum, phase_spectrum,
@@ -68,6 +72,7 @@ from .rta import rta, rta_mixed, rta_spectrum, rta_spectrum_mixed, rta_spectrum_
 
 __all__ = [
     "rta", "rta_spectrum", "rta_mixed", "rta_spectrum_mixed", "rta_spectrum_polarized",
+    "coefficients", "interface_admittances", "field_profile",
     "jacobian", "jacobian_spectrum", "hessian", "hessian_spectrum",
     "needle_scan", "needle_scan_spectrum",
     "phase", "phase_spectrum", "phase_jacobian", "phase_jacobian_spectrum", "omega_from_lambda_nm",

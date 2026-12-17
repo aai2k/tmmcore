@@ -71,6 +71,9 @@ Pass one wavelength in nm for a point calculation, or an array of wavelengths fo
 | [`rta`, `rtaSpectrum`](#r-t-and-a) | `rta`, `rta_spectrum` | `tmm_rta`, `tmm_rta_spectrum` | `rta`, `rta_spectrum` | R, T and A |
 | [`rtaSpectrumPolarized`](#rtaspectrumpolarized) | `rta_spectrum_polarized` | `tmm_rta_spectrum_polarized` | `rta_spectrum_polarized` | R, T and A for just s or p |
 | [`rtaMixed`, `rtaSpectrumMixed`](#incoherent-layers) | `rta_mixed`, `rta_spectrum_mixed` | `tmm_rta_mixed`, `tmm_rta_spectrum_mixed` | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with incoherent layers |
+| [`coefficients`](#amplitudes-and-fields) | `coefficients` | `tmm_coefficients` | `coefficients` | Complex r and t, R, T and A |
+| [`interfaceAdmittances`](#amplitudes-and-fields) | `interface_admittances` | `tmm_interface_admittances` | `interface_admittances` | Surface admittance at every interface |
+| [`fieldProfile`](#amplitudes-and-fields) | `field_profile` | `tmm_field_profile` | `field_profile` | Electric field intensity through the coating |
 | [`jacobian`, `jacobianSpectrum`](#thickness-derivatives) | `jacobian`, `jacobian_spectrum` | `tmm_jacobian`, `tmm_jacobian_spectrum` | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
 | [`hessian`, `hessianSpectrum`](#thickness-derivatives) | `hessian`, `hessian_spectrum` | `tmm_hessian`, `tmm_hessian_spectrum` | `hessian`, `hessian_spectrum` | the same, and the second derivatives |
 | [`needleScan`, `needleScanSpectrum`](#needle-scan) | `needle_scan`, `needle_scan_spectrum` | `tmm_needle_scan`, `tmm_needle_scan_spectrum` | `needle_scan`, `needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |
@@ -137,7 +140,7 @@ In the phase calls an index is a number, which is a constant index with no dispe
 |---|---|---|
 | `angle` | Angle of incidence in degrees from the normal, 0 when left out. A grid call also takes one angle per wavelength. | `theta_deg`; in a grid call `nTheta` of them, 1 or `nLam` |
 | `sine` | Phase calls only, in place of `angle`: the sine of the angle of incidence as a [jet](#indices-as-jets), one jet per wavelength in a grid call. For [an angle fixed outside the incident medium](#an-angle-fixed-outside-the-incident-medium). | `sinJet`, in a grid call `sinJets`, `nLam` × 8; `NULL` to use the angle |
-| `pol` | In the R/T, derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. `rtaSpectrumPolarized` requires `'s'` or `'p'`. In the phase calls use `'s'` or `'p'`. It may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
+| `pol` | In the R/T, derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. `rtaSpectrumPolarized` requires `'s'` or `'p'`. In the amplitude, field, admittance and phase calls use `'s'` or `'p'`. It may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
 | `candidates` | Needle calls only, and required there: the materials that could be inserted, a list of indices, each a number or `{ n, k }` as a medium is. | `candNs`, `nCand` × 2, `[n, k]` of each; in a grid call `candNK`, `nCand` × `nLam` × 2 |
 | `fractions` | Needle calls only: positions inside each layer, as fractions of its thickness from the incident side, where the needle is also tried. None when left out. | `fracs`, `nFrac` of them |
 | `top` | `monitorCurve` only, and required there: the index of the growing layer, a number or `{ n, k }` as a medium is. | `ng_re`, `ng_im` |
@@ -388,6 +391,78 @@ Use either a mask or flags on the layers. Only power calls support incoherent la
     A layer is incoherent only if the measurement averages out its round-trip phase. Thickness alone does not guarantee this. Keep a gap coherent for evanescent coupling near total internal reflection. Treating a weakly absorbing gap there as independent beams can give an unphysical sum of R and T above one.
 
 See Macleod, *Thin-Film Optical Filters*, 5th ed., §2.14, pp. 60-63, and [Byrnes, Eqs. 25-30](https://arxiv.org/pdf/1603.02720#page=12) for the irradiance sum and the attenuation on one pass.
+
+## Amplitudes and fields
+
+For one **coherent** stack, choose s or p at one wavelength. JavaScript and Python default to s at normal incidence. The following examples use the two films on glass from the [start of the page](#api-reference). The depth profile has 121 samples, with one sample at the interface between the films.
+
+=== "JavaScript"
+
+    ```js
+    import { coefficients, interfaceAdmittances, fieldProfile } from 'tmmcore';
+
+    const options = { angle: 45, pol: 'p' };
+    const c = coefficients(stack, 550, options);
+    const y = interfaceAdmittances(stack, 550, options);
+    const field = fieldProfile(stack, 550, { ...options, pointsPerLayer: 60 });
+    console.log(c.reflection, c.rta.R, y.interfaces[0], field.e2[0]);
+    ```
+
+    WebAssembly uses the same method names. Each complex value is a `[re, im]` pair. The profile returns `zNm`, `e2`, `e2Tangential`, `e2Normal`, `layerBoundsNm` and `layerCount`.
+
+=== "Python"
+
+    ```python
+    options = dict(angle=45, pol="p")
+    c = tmmcore.coefficients(stack, 550, **options)
+    y = tmmcore.interface_admittances(stack, 550, **options)
+    field = tmmcore.field_profile(stack, 550, points_per_layer=60, **options)
+    print(c["reflection"], c["rta"]["R"], y["interfaces"][0], field["e2"][0])
+    ```
+
+    The field dictionary contains `z_nm`, `e2`, `e2_tangential`, `e2_normal`, `layer_bounds_nm` and `layer_count`.
+
+=== "C"
+
+    ```c
+    double c[10], y[6 + 6 * 2], field[4 * 121 + 3];
+    tmm_coefficients(550, 45, 1, 1, 0, 1.52, 0, layers, 2, c);
+    int ny = tmm_interface_admittances(550, 45, 1, 1, 0, 1.52, 0, layers, 2, y);
+    int nf = tmm_field_profile(550, 45, 1, 1, 0, 1.52, 0, layers, 2, 60, field);
+    ```
+
+    `c` contains two doubles each for r and t, one log scale, two for the incident admittance, then R, T and A. The other functions return the number of active layers $M$ or $-1$ on failure. Allocate for all $N$ input layers unless you have already counted positive thicknesses.
+
+    * `y` holds the incident and substrate admittances, $M+1$ interface values, then the admittance and phase thickness of each active layer. All are complex pairs, for $6+6M$ doubles.
+    * `field` holds four rows of $S$ doubles for depth, resultant intensity, tangential intensity and normal intensity, then $M+1$ boundary depths.
+
+=== "Rust"
+
+    Use a point `Stack` with complex indices for this calculation.
+
+    ```rust
+    use tmmcore::{Complex64, Layer, Polarization, Stack, coefficients,
+        field_profile, interface_admittances};
+
+    let film = |n, d| Layer { index: Complex64::new(n, 0.0), thickness_nm: d };
+    let stack = Stack {
+        incident: Complex64::new(1.0, 0.0),
+        substrate: Complex64::new(1.52, 0.0),
+        layers: &[film(2.35, 58.5), film(1.46, 94.2)],
+    };
+    let c = coefficients(550.0, 45.0, Polarization::P, &stack)?;
+    let y = interface_admittances(550.0, 45.0, Polarization::P, &stack)?;
+    let field = field_profile(550.0, 45.0, Polarization::P, &stack, 60)?;
+    println!("{} {} {} {}", c.reflection, c.rta.reflectance, y.interfaces[0], field.e2[0]);
+    ```
+
+**Complex amplitudes.** The result contains `reflection`, `transmission`, the transmission log scale, incident admittance and `rta`. For [opaque stacks](#opaque-layers), multiply the stored amplitude by the exponential of the negative log scale to recover the physical $t$. The stored amplitude retains its phase even when the physical magnitude underflows. Use [coefficient jets](#coefficient-jets) for frequency derivatives.
+
+**Admittance.** `interfaces[0]` looks into the coating from the incident side. The last entry is the substrate admittance. Each active layer also has a tilted admittance and its full complex phase thickness in radians. A p admittance can have a pole at the exact critical angle.
+
+**Depth.** Only layers of positive thickness count. For $M$ such layers and $P$ subdivisions per layer, $S=1+M\max(2,P)$. JavaScript and Python default to 100 subdivisions. Depth starts at the front surface in nm. At a shared boundary the normal component belongs to the preceding layer. A bare substrate gives one sample. For natural light with a transparent incident medium, add the tangential and normal squared components for each polarization and take the mean of those two sums. This gives the mean-square electric field relative to the incident beam. Averaging the two `e2` values instead gives the mean of the squared semimajor axes.
+
+**Field normalization.** The incident wave has unit scalar amplitude. Its tangential electric field is 1 for s and $\cos\theta_0$ for p. The resultant `e2` is the squared semimajor axis of the local field ellipse. In a transparent incident medium the incident value is one. In an absorbing incident medium the p wave can itself be elliptical, so even a perfectly matched interface can give `e2` different from one.
 
 ## Thickness derivatives
 
@@ -1203,6 +1278,7 @@ An instance is not shared between threads, since there is no shared memory. Each
 | Method | |
 |---|---|
 | `rta`, `rtaSpectrum`, `rtaSpectrumPolarized`, `rtaMixed`, `rtaSpectrumMixed`, `jacobian`, `jacobianSpectrum`, `hessian`, `hessianSpectrum`, `needleScan`, `needleScanSpectrum`, `phase`, `phaseSpectrum`, `phaseJacobian`, `phaseJacobianSpectrum`, `monitorCurve`, `depositionSpectra`, `growingStack` | the calls above, with the same arguments and results |
+| `coefficients`, `interfaceAdmittances`, `fieldProfile` | [amplitudes and fields](#amplitudes-and-fields) |
 | `coefficientJets`, `coefficientThicknessJets`, `coefficientPhaseDispersion`, `coefficientPhaseThicknessDerivatives` | [coefficient jets](#coefficient-jets) |
 | `jetConstant` … `jetIsFinite`, `wavelengthOmegaJet`, `omegaFromLambdaNm` | the jet arithmetic |
 | `hasHessian()`, `hasPhase()`, `hasPhaseJacobianSpectrum()`, `hasGrowingKernels()`, `hasGrowingEval()` | always `true`: a module missing a kernel is refused when it loads |

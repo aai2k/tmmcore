@@ -49,6 +49,22 @@ export function readPhasePol(pol, normal) {
     return pol;
 }
 
+export function fieldIntervals(points = 100, count) {
+    if (!Number.isInteger(points)) throw new TypeError('pointsPerLayer must be an integer');
+    const intervals = Math.max(2, points);
+    if (points < 0 || points > 0x7fffffff || 4 * (1 + intervals * count) + count + 1 > 0x7fffffff) {
+        throw new RangeError('pointsPerLayer outside the supported range');
+    }
+    return intervals;
+}
+
+export function requireJet(jet) {
+    if (!isJet(jet)) throw new TypeError('a coefficient jet must contain four [re, im] pairs');
+    for (const pair of jet) {
+        if (!isNumbers(pair, 2)) throw new TypeError('a jet term must be a numeric [re, im] pair');
+    }
+}
+
 // A list of `length` jets. Array.from reads a hole in a sparse list as undefined, which is not a jet.
 const isJets = (value, length) => Array.isArray(value) && value.length === length && Array.from(value).every(isJet);
 

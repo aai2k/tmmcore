@@ -17,6 +17,7 @@
  *                  after each deposited layer, a growing stack over a grid
  *   derivatives.c  the thickness Jacobian, the thickness Hessian and the
  *                  needle scan
+ *   optics.c       complex amplitudes, interface admittances and electric field profiles
  *   phase.c        coefficient jets, phase, GD, GDD, TOD and thickness derivatives
  *   jet.c          the Taylor-jet arithmetic, over a grid of jets
  *

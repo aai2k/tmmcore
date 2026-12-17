@@ -44,12 +44,15 @@
 
 import {
     readWavelength, readWavelengths, readAngle, readRtaPol, readPhasePol, readSine, atNormalIncidence, readFractions,
-    readThicknesses, readThickness,
+    readThicknesses, readThickness, fieldIntervals, requireJet,
 } from './options.js';
-import { readIndex, readCandidates, pairOf, pairsOver, pointJetStack, gridJetStack, isJet, isNumbers, listed } from './stack.js';
+import {
+    readIndex, readCandidates, pairOf, pairsOver, pointStack, pointJetStack, gridJetStack, listed,
+} from './stack.js';
 import { withIncoherentMask } from './layers.js';
 
 const RTA_OPTIONS = ['angle', 'pol'];
+const FIELD_OPTIONS = [...RTA_OPTIONS, 'pointsPerLayer'];
 const PHASE_OPTIONS = ['angle', 'sine', 'pol'];
 const NEEDLE_OPTIONS = ['angle', 'pol', 'candidates', 'fractions'];
 const MONITOR_OPTIONS = ['angle', 'top', 'thicknesses'];
@@ -98,11 +101,26 @@ function readPhaseOptions(options, nLam) {
     return { angle: 0, pol: readPhasePol(options.pol, atNormalIncidence(0, sine, nLam)), extra: sine };
 }
 
-function requireJet(jet) {
-    if (!isJet(jet)) throw new TypeError('a coefficient jet must contain four [re, im] pairs');
-    for (const pair of jet) {
-        if (!isNumbers(pair, 2)) throw new TypeError('a jet term must be a numeric [re, im] pair');
-    }
+// The amplitude and depth calls share one checked, coherent point stack.
+function opticalCall(run, field = false) {
+    return (stack, wavelength, options = {}) => {
+        checkOptions(options, field ? FIELD_OPTIONS : RTA_OPTIONS);
+        const lambda = readWavelength(wavelength);
+        const angle = readAngle(options.angle);
+        if (!Number.isFinite(lambda) || lambda <= 0) throw new RangeError('wavelength must be finite and positive');
+        if (!Number.isFinite(angle)) throw new RangeError('angle must be finite');
+        const pol = readPhasePol(options.pol, angle === 0);
+        const media = pointStack(stack);
+        const finite = n => Number.isFinite(n[0]) && Number.isFinite(n[1]);
+        if (!finite(media.n0) || !finite(media.ns) || media.layers.some(layer => !finite(layer.n))) {
+            throw new RangeError('refractive indices must be finite');
+        }
+        if (media.layers.some(layer => layer.d === Infinity)) throw new RangeError('infinite layer thickness');
+        media.layers = media.layers.filter(layer => layer.d > 0);
+        if (!field) return run(lambda, angle, pol, media);
+        const points = fieldIntervals(options.pointsPerLayer, media.layers.length);
+        return run(lambda, angle, pol, media, points);
+    };
 }
 
 // The angle and polarization of a needle scan, with its candidates and split
@@ -293,6 +311,9 @@ export function stackCalls(kernels) {
         needleScan: atOne(readNeedleOptions, kernels.pointStack, kernels.needleScan),
         needleScanSpectrum: overGrid(readNeedleOptions, kernels.gridStack,
             (grid, side, needles) => needleGrid(kernels.needleScanSpectrum(grid, side, needles), grid.thick.length)),
+        coefficients: opticalCall(kernels.coefficients),
+        interfaceAdmittances: opticalCall(kernels.interfaceAdmittances),
+        fieldProfile: opticalCall(kernels.fieldProfile, true),
         coefficientJets: atOne(readPhaseOptions, pointJetStack, kernels.coefficientJets),
         coefficientThicknessJets: atOne(readPhaseOptions, pointJetStack, kernels.coefficientThicknessJets),
         coefficientPhaseDispersion: (coefficientJet, logScale = 0) => {

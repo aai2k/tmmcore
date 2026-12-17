@@ -43,6 +43,7 @@ import {
     coefficientPhaseThicknessDerivatives as readCoefficientDerivatives,
 } from './phase.js';
 import { monitorCurveKernel, depositionSpectraKernel, growingStackKernel } from './growing.js';
+import { coefficientsKernel, interfaceAdmittancesKernel, fieldProfileKernel } from './optics.js';
 import { stackCalls } from './calls.js';
 import { pointStack, gridStack, pairOf, pairsOver } from './stack.js';
 
@@ -52,6 +53,7 @@ export const {
     hessian, hessianSpectrum,
     needleScan, needleScanSpectrum,
     phase, phaseSpectrum,
+    coefficients, interfaceAdmittances, fieldProfile,
     coefficientJets, coefficientThicknessJets,
     coefficientPhaseDispersion, coefficientPhaseThicknessDerivatives,
     phaseJacobian, phaseJacobianSpectrum,
@@ -75,6 +77,9 @@ export const {
     needleScanSpectrum: (grid, pol, { candidates, fractions }) => needleScanSpectrumKernel(grid, pol, {
         candNK: candidates.map(candidate => pairsOver(candidate, grid.lambdas.length)), fracs: fractions,
     }),
+    coefficients: coefficientsKernel,
+    interfaceAdmittances: interfaceAdmittancesKernel,
+    fieldProfile: fieldProfileKernel,
     coefficientJets: coefficientJetsKernel,
     coefficientThicknessJets: coefficientThicknessJetsKernel,
     coefficientPhaseDispersion: readCoefficientPhase,

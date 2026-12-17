@@ -16,6 +16,8 @@ Each check answers a different question, and none of them covers the others. Two
 | [Opaque layers](#transmittance-through-opaque-layers) | the Airy recursion | `node tests/opaque_transmittance.mjs` | 750 checks pass |
 | [Derivatives](#derivatives-against-finite-differences) | finite differences of `rta()` and `phase()` | `node tests/derivatives_fd.mjs` | worst at 0.24 of its tolerance |
 | [JavaScript and WebAssembly](#javascript-against-webassembly) | each other | `node tests/equivalence.mjs` | worst $4.4\times10^{-16}$ in $R$, $T$, $A$ |
+| [Amplitudes and fields](api.md#amplitudes-and-fields) | shared results for 274 stacks, 90 field profiles and 90 admittance cases | `node tests/optics.mjs` | passes |
+| [Coefficient jets](api.md#coefficient-jets) | phase and thickness derivatives, including a 24 µm metal film divided into slices | `node tests/coefficients.mjs` | passes |
 | [Heap exhausted](#with-the-heap-exhausted) | the rule for a failed allocation: `NaN` outputs, or a status of 0 | `node tests/wasm_allocation.mjs` | 618 outputs of 17 kernels pass |
 | [The C, built natively](#the-c-built-natively) | compiler warnings, as errors | CI, with GCC, Clang and MSVC | no warnings |
 

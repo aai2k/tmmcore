@@ -16,12 +16,13 @@
 //! are the conjugates of the ones his diagrams show: the imaginary part is drawn with
 //! the sign reversed.
 
-use crate::arith::{self, ONE, Vec2};
-use crate::error::{Location, TmmError};
-use crate::layer::{Incidence, admittance, incident_cos_theta, layer_matrix, snell_cos_theta};
-use crate::stack::{
-    Polarization, Stack, check_angle, check_index, check_thickness, check_wavelength,
+use crate::arith;
+use crate::error::TmmError;
+use crate::field::Field;
+use crate::layer::{
+    Incidence, admittance, incident_cos_theta, layer_matrix, snell_cos_theta, substrate_vector,
 };
+use crate::stack::{Polarization, Stack, check_point};
 use num_complex::Complex64;
 use std::f64::consts::PI;
 
@@ -59,23 +60,17 @@ pub fn interface_admittances(
     pol: Polarization,
     stack: &Stack<'_>,
 ) -> Result<InterfaceAdmittances, TmmError> {
-    check_wavelength(wavelength_nm)?;
-    check_angle(angle_deg)?;
-    check_index(stack.incident, Location::Incident)?;
-    check_index(stack.substrate, Location::Substrate)?;
-    for (i, layer) in stack.layers.iter().enumerate() {
-        check_index(layer.index, Location::Layer(i))?;
-        check_thickness(layer.thickness_nm, i)?;
-    }
+    check_point(wavelength_nm, angle_deg, stack)?;
 
     let a = Incidence::new(angle_deg);
     let n0 = stack.incident;
     let eta0 = admittance(n0, incident_cos_theta(n0, a), pol);
-    let eta_s = admittance(
+    let substrate = substrate_vector(
         stack.substrate,
         snell_cos_theta(n0, a, stack.substrate),
         pol,
     );
+    let eta_s = arith::div(substrate.y, substrate.x);
 
     let present: Vec<(Complex64, f64, Complex64)> = stack
         .layers
@@ -85,16 +80,23 @@ pub fn interface_admittances(
         .collect();
     let k0 = (2.0 * PI) / wavelength_nm;
 
-    let mut at = vec![Vec2 { x: ONE, y: eta_s }; present.len() + 1];
+    let mut field = Field::new(substrate);
+    let mut interfaces = vec![eta_s; present.len() + 1];
     for k in (0..present.len()).rev() {
         let (index, thickness, cos_theta) = present[k];
-        let (matrix, _) = layer_matrix(index, thickness, wavelength_nm, cos_theta, pol);
-        at[k] = matrix.apply(at[k + 1]);
+        field = field.through(layer_matrix(
+            index,
+            thickness,
+            wavelength_nm,
+            cos_theta,
+            pol,
+        ));
+        interfaces[k] = arith::div(field.eh.y, field.eh.x);
     }
     Ok(InterfaceAdmittances {
         incident: eta0,
         substrate: eta_s,
-        interfaces: at.iter().map(|v| arith::div(v.y, v.x)).collect(),
+        interfaces,
         layers: present
             .iter()
             .map(|&(index, thickness, cos_theta)| LayerAdmittance {

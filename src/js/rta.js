@@ -31,11 +31,29 @@ export function tmm(lambda_nm, theta_deg, pol, n0, ns, layers) {
 export function rtaKernel(lambda_nm, theta_deg, pol, stack) {
     const { sinTheta0, cosTheta0 } = incidence(theta_deg);
     const ray = { lambda_nm, pol, n0: stack.n0, sinTheta0, cosTheta0 };
-    const { R, T, eta0, r } = stack.incoherent
+    const result = stack.incoherent
         ? mixedPower(ray, stack, coherentBlock)
         : coherentBlock(ray, stack.n0, stack.ns, stack.layers);
+    return powers(result);
+}
+
+function powers({ R, T, eta0, r }) {
     const A = Math.max(0, layerAbsorptance(R, T, eta0, r));
     return { R, T, A };
+}
+
+// Retain the attenuation removed from both individual layers and the
+// matrix product so t keeps its phase even when the true amplitude underflows.
+export function coefficientsKernel(lambda_nm, theta_deg, pol, { n0, ns, layers }) {
+    const ray = { lambda_nm, pol, n0, ...incidence(theta_deg) };
+    const block = coherentBlock(ray, n0, ns, layers);
+    return {
+        reflection: block.r,
+        transmission: block.t,
+        transmissionLogScale: block.logScale,
+        incidentAdmittance: block.eta0,
+        rta: powers(block),
+    };
 }
 
 // Each block, even on a reverse pass, shares the original stack's real
@@ -77,7 +95,7 @@ function coherentBlock({ lambda_nm, pol, n0, sinTheta0, cosTheta0 }, incident, n
     // T = Re(etaS) / Re(eta0) * |t|²
     const T = Math.max(0, transmittedFlux(substrate) / creal(eta0) * cabs2(t) * Math.exp(-2 * logScale));
 
-    return { R, T, eta0, r };
+    return { R, T, eta0, r, t, logScale };
 }
 
 // ── Over a wavelength grid ───────────────────────────────────────────────────

@@ -47,3 +47,6 @@ For a stack with incoherent layers, call `tmm_rta_mixed` or `tmm_rta_spectrum_mi
 You own the input and output arrays and can reuse them when the call returns. Check that the counts match your buffers before calling. The kernel cannot tell how much space you allocated.
 
 If the kernel runs out of working memory, it writes NaN to the outputs. Two calls report allocation failure separately. `tmm_deposition_spectra` returns 0 and leaves its outputs untouched. `tmm_growing_stack_create` returns `NULL`. On success, the growing stack copies the data it needs. Release the handle with `tmm_growing_stack_free`.
+## Amplitudes and fields
+
+The reference gives the [C buffer layouts for complex amplitudes, interface admittances and field profiles](api.md#amplitudes-and-fields). Use the [coefficient jets](api.md#coefficient-jets) to keep frequency derivatives through third order.

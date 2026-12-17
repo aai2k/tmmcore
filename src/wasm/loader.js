@@ -20,6 +20,7 @@ import { stackCalls } from '../js/calls.js';
 import { checkedStack, pairOf } from '../js/stack.js';
 import { memoryMethods } from './memory.js';
 import { wasmJetCalls } from './jet.js';
+import { opticsKernels } from './optics.js';
 import { rtaMethods, rtaSpectrumWasm } from './rta.js';
 import {
     derivativeMethods, jacobianSpectrumWasm, hessianSpectrumWasm, needleScanSpectrumWasm,
@@ -66,6 +67,7 @@ function instanceGridStack(stack, nLam, allowIncoherent = false) {
 function wasmKernels(wasm) {
     const code = pol => (pol === 'p' ? 1 : 0);
     return {
+        ...opticsKernels(wasm),
         pointStack: instancePointStack,
         gridStack: instanceGridStack,
         rta: (lambda, theta, pol, media) => wasm._rta(lambda, theta, code(pol), media),
@@ -104,6 +106,7 @@ function wasmKernels(wasm) {
 // instance; a module missing any of them is refused.
 const KERNEL_EXPORTS = [
     'tmm_rta', 'tmm_rta_spectrum', 'tmm_rta_spectrum_polarized', 'tmm_rta_mixed', 'tmm_rta_spectrum_mixed',
+    'tmm_coefficients', 'tmm_interface_admittances', 'tmm_field_profile',
     'tmm_jacobian', 'tmm_jacobian_spectrum',
     'tmm_hessian', 'tmm_hessian_spectrum',
     'tmm_needle_scan', 'tmm_needle_scan_spectrum',

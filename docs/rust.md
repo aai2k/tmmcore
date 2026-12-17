@@ -36,4 +36,4 @@ To sample a growing layer, use `monitor_curve` at a single wavelength or keep a 
 
 ## Amplitudes, fields and admittance
 
-Use `coefficients` for the complex amplitudes of a single polarization and `coefficient_jets` for their angular-frequency Taylor jets. Use `field_profile` for electric field through the stack and `interface_admittances` for the admittance seen at its interfaces. These calls use the same [optical conventions](getting-started.md#conventions).
+Use [`coefficients`](api.md#amplitudes-and-fields) for the complex amplitudes of a single polarization and [`coefficient_jets`](api.md#coefficient-jets) for their angular-frequency Taylor jets. Use `field_profile` for electric field through the stack and `interface_admittances` for the admittance seen at its interfaces. These calls use the same [optical conventions](getting-started.md#conventions).

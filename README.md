@@ -70,6 +70,8 @@ console.log(`${(100 * mean(coated.R)).toFixed(2)} %`);   // 0.25 %, against 4.25
 
 Pass all wavelengths to `rtaSpectrum` in one call. It returns both polarizations, plus their mean by default. For a coherent band in just one polarization, use `rtaSpectrumPolarized(stack, lams, { angle: 45, pol: 's' })`. It returns only `R`, `T` and `A`. With a separate mask for thick layers, use `rtaMixed` or `rtaSpectrumMixed`.
 
+Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](https://aai2k.github.io/tmmcore/api/#amplitudes-and-fields) to get complex amplitudes, admittance and electric field intensity through the coating.
+
 Use [`coefficientJets` and `coefficientThicknessJets`](https://aai2k.github.io/tmmcore/api/#coefficient-jets) for complex amplitudes and their frequency and thickness derivatives. Code using the 0.4 names can follow the [0.6 migration table](https://aai2k.github.io/tmmcore/api/#the-names-of-04).
 
 Angles are in degrees from the normal. The [API reference](https://aai2k.github.io/tmmcore/api/) covers polarization, sampled indices, derivatives and phase.

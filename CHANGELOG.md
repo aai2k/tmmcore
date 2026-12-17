@@ -5,6 +5,7 @@
 - Calculate reflection, transmission and absorption for coated plates and other stacks with one or more incoherent layers in JavaScript, WebAssembly, Python, Rust and C.
 - Use `rtaSpectrumPolarized` in JavaScript and WebAssembly, `rta_spectrum_polarized` in Python and Rust, or `tmm_rta_spectrum_polarized` in C to compute a coherent band in just s or p. The existing spectrum calls still return both polarizations.
 - Full spectra at normal incidence reuse the common s and p result. Python prepares sampled layer indices in a single NumPy table.
+- JavaScript, WebAssembly, C and Python now have Rust’s `coefficients`, `interface_admittances` and `field_profile` calculations. Deep absorbing stacks retain their transmission phase and field scale.
 - Read complex reflection and transmission coefficients as Taylor jets, including thickness derivatives, in all five implementations. The four existing JavaScript coefficient helpers remain available without warnings.
 - JavaScript and WebAssembly remove the 0.4 calls with stack-based replacements after warnings throughout 0.5.x. The [migration table](docs/api.md#the-names-of-04) covers renamed methods and the new argument order.
 - Each language now has a guide and runnable examples alongside the shared API reference.

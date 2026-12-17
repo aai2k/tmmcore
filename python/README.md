@@ -68,6 +68,7 @@ For glass coated on both faces, put the glass between the coatings as a layer wi
 | `phase`, `phase_spectrum` | phase, GD, GDD and TOD of r and t |
 | `phase_jacobian`, `phase_jacobian_spectrum` | the same, and their thickness derivatives |
 | `monitor_curve`, `deposition_spectra`, `growing_stack` | R and T in s and p while the layers are deposited |
+| `coefficients`, `interface_admittances`, `field_profile` | complex amplitudes and powers, interface admittances and electric field intensity through the coating |
 | `coefficient_jets`, `coefficient_thickness_jets` | complex amplitude jets and their thickness derivatives |
 | `coefficient_phase_dispersion`, `coefficient_phase_thickness_derivatives` | phase quantities and their thickness derivatives from one coefficient |
 | `jet_*`, `wavelength_omega_jet`, `omega_from_lambda_nm` | Taylor-jet arithmetic, which builds the dispersive indices the phase calls take |

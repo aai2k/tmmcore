@@ -51,11 +51,11 @@ pub struct Coefficients {
     /// crate's convention, the negative of Macleod's.
     pub reflection: Complex64,
     /// Amplitude transmission coefficient `t = 2 eta0 / (eta0 B + C)` into the
-    /// substrate, as held. A layer past the opaque bound (see the crate docs)
-    /// leaves it too large by `e^transmission_log_scale`: the true coefficient is
-    /// `transmission * e^(-transmission_log_scale)`. The phase is the same for
-    /// both. The log scale is 0 for every stack short of that bound.
+    /// substrate, as held. The true coefficient is
+    /// `transmission * exp(-transmission_log_scale)`, with the same phase.
     pub transmission: Complex64,
+    /// Natural log of the factors removed from opaque layers and the matrix
+    /// product. Zero when neither required scaling.
     pub transmission_log_scale: f64,
     /// Tilted admittance of the incident medium, `n0 cos(theta0)` for s and
     /// `n0 / cos(theta0)` for p, in units of the free-space admittance.
@@ -168,10 +168,7 @@ pub(crate) fn layer_product(
             continue;
         }
         let cos_j = snell_cos_theta(n0, a, n);
-        let (mj, excess) = layer_matrix(n, d, wavelength_nm, cos_j, pol);
-        product.m = product.m.mul(mj);
-        let rescale = arith::rescale(&mut product.m);
-        product.add_scales(excess, rescale);
+        product.append(layer_matrix(n, d, wavelength_nm, cos_j, pol));
     }
     product
 }
@@ -183,7 +180,6 @@ pub(crate) struct Product {
     pub m: Mat2,
     pub log_scale: f64,
     pub rescaled: f64,
-    pub held_back: f64,
 }
 
 impl Product {
@@ -192,8 +188,13 @@ impl Product {
             m: Mat2::IDENTITY,
             log_scale: 0.0,
             rescaled: 0.0,
-            held_back: 0.0,
         }
+    }
+
+    pub fn append(&mut self, (matrix, excess): (Mat2, f64)) {
+        self.m = self.m.mul(matrix);
+        let rescale = arith::rescale(&mut self.m);
+        self.add_scales(excess, rescale);
     }
 
     /// Takes in the log of the factor a layer matrix was held short by and the log of the
@@ -201,19 +202,13 @@ impl Product {
     pub fn add_scales(&mut self, excess: f64, rescale: f64) {
         self.log_scale += excess + rescale;
         self.rescaled += rescale;
-        self.held_back += excess;
     }
 }
 
 /// r, t and the powers from the product of the layers, the incident medium's tilted admittance
 /// and the substrate's vector.
 pub(crate) fn finish(product: &Product, eta0: Complex64, substrate: Vec2) -> Coefficients {
-    let Product {
-        m,
-        log_scale,
-        rescaled,
-        held_back,
-    } = *product;
+    let Product { m, log_scale, .. } = *product;
     // [B, C] = M [1, eta_s]
     let bc = m.apply(substrate);
     let eta0_b = eta0 * bc.x;
@@ -232,15 +227,12 @@ pub(crate) fn finish(product: &Product, eta0: Complex64, substrate: Vec2) -> Coe
         absorptance = 0.0;
     }
 
-    let transmission = if rescaled > 0.0 {
-        t * (-rescaled).exp()
-    } else {
-        t
-    };
+    // Keep every real divisor in the log so that underflow cannot erase
+    // the phase of t (Macleod, 5th ed., p. 46, Eq. 2.129).
     Coefficients {
         reflection: r,
-        transmission,
-        transmission_log_scale: held_back,
+        transmission: t,
+        transmission_log_scale: log_scale,
         incident_admittance: eta0,
         rta: Rta {
             reflectance,

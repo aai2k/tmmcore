@@ -1,6 +1,6 @@
 """
-src/c/tmm_kernel.c, which includes the five sources so the kernel compiles as
-one file, against the five compiled together with link-time optimization, as
+src/c/tmm_kernel.c, which includes the kernel sources so the kernel compiles as
+one file, against the same sources compiled together with link-time optimization, as
 the wheels and the WebAssembly are. Both are built here by the same compiler
 with the wheels' flags, into python/build/one-file, and every call in
 reference.json runs on each: the results must be equal, NaN where the other
@@ -29,12 +29,12 @@ from test_reference import REFERENCE, run
 PYTHON = Path(__file__).resolve().parents[1]
 SOURCES = PYTHON.parent / "src" / "c"
 FOLDER = PYTHON / "build" / "one-file"
-FIVE = ["rta.c", "growing.c", "derivatives.c", "jet.c", "phase.c"]
+TRANSLATION_UNITS = ["rta.c", "growing.c", "derivatives.c", "jet.c", "phase.c", "optics.c"]
 COMPILER = shutil.which("cc") or shutil.which("gcc")
 FLAGS = ["-std=c99", "-O3", "-ffp-contract=off", "-shared", "-fPIC"]
 # The modules that call the kernel. The package's names rta and phase are its
 # functions, so the modules are looked up by their full names.
-MODULES = [importlib.import_module("tmmcore." + name) for name in ("rta", "derivatives", "phase", "growing", "jet")]
+MODULES = [importlib.import_module("tmmcore." + name) for name in ("rta", "derivatives", "phase", "growing", "jet", "optics")]
 
 
 def build(name, sources, flags=()):
@@ -77,7 +77,7 @@ class OneFile(unittest.TestCase):
         with open(REFERENCE, encoding="utf-8") as file:
             calls = json.load(file)["calls"]
         one_file = build("one_file", ["tmm_kernel.c"])
-        link_time = build("link_time", FIVE, ["-flto"])
+        link_time = build("link_time", TRANSLATION_UNITS, ["-flto"])
         for i, case in enumerate(calls):
             with self.subTest(call=i, name=case["call"]):
                 self.assertTrue(equal(run_on(one_file, case), run_on(link_time, case)))

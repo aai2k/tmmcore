@@ -4,11 +4,12 @@
  *
  *   cc -std=c99 -O2 -c tmm_kernel.c
  *
- * The package's own builds compile the five sources together with link-time
+ * The package's own builds compile the six sources together with link-time
  * optimization instead. Conventions and references are in tmm_internal.h.
  */
 
 #include "rta.c"
+#include "optics.c"
 #include "growing.c"
 #include "derivatives.c"
 #include "phase.c"

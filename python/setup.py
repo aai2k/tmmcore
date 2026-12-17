@@ -17,7 +17,7 @@ from setuptools.command.build_ext import build_ext
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SOURCES = ["rta.c", "growing.c", "derivatives.c", "jet.c", "phase.c"]
+SOURCES = ["rta.c", "growing.c", "derivatives.c", "jet.c", "phase.c", "optics.c"]
 
 with open(os.path.join(ROOT, "package.json"), encoding="utf-8") as file:
     VERSION = json.load(file)["version"]

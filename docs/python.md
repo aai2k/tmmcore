@@ -49,9 +49,13 @@ print(spectrum["R"])
 
 For a separate mask, use [`rta_mixed` or `rta_spectrum_mixed`](api.md#incoherent-layers).
 
+## Amplitudes and fields
+
+Use [`coefficients`, `interface_admittances` and `field_profile`](api.md#amplitudes-and-fields) for the complex amplitudes, the admittance at each interface and a depth profile through a coherent coating. The [coefficient jets](api.md#coefficient-jets) give frequency and thickness derivatives of the complex amplitudes.
+
 ## Jets
 
-A jet is a complex array of shape (4,), the Taylor terms $[f,\ f',\ f''/2!,\ f'''/3!]$ of a function of angular frequency, and jets over a grid are an array of shape (…, 4). Every jet call broadcasts over the leading axes as numpy does, so one call builds a material's jets for a whole grid, as `cauchy_jet` in [Indices as jets](api.md#indices-as-jets) does.
+A jet is a complex array of shape (4,), the Taylor terms $[f,\ f',\ f''/2!,\ f'''/3!]$ of a function of angular frequency, and jets over a grid are an array of shape (…, 4). The jet arithmetic broadcasts over the leading axes as numpy does, so one call builds a material's jets for a whole grid, as `cauchy_jet` in [Indices as jets](api.md#indices-as-jets) does.
 
 ## Running many stacks
 

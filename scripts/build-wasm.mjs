@@ -33,7 +33,7 @@ const BUILT = 'build/tmm_kernel.wasm';
 const OUTPUT = 'src/wasm/tmm_kernel.wasm';
 const WINDOWS = process.platform === 'win32';
 
-const SOURCES = ['rta.c', 'growing.c', 'derivatives.c', 'phase.c', 'jet.c'].map(file => `src/c/${file}`);
+const SOURCES = ['rta.c', 'growing.c', 'derivatives.c', 'phase.c', 'jet.c', 'optics.c'].map(file => `src/c/${file}`);
 
 const EMCC_ARGS = [
     ...SOURCES, '-O3', '-flto', '--no-entry',

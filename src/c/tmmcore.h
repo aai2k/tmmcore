@@ -29,6 +29,35 @@ void tmm_rta(double lambda_nm, double theta_deg, int pol,
              double n0_re, double n0_im, double ns_re, double ns_im,
              const double *layers, int N, double *out);
 
+/* Coherent optics at one wavelength, pol 0 (s) or 1 (p), with the layer
+ * triples of tmm_rta. Only layers with d > 0 are active. Buffer lengths
+ * in doubles must fit an int and their sizes in bytes must fit size_t. */
+
+/* out[10]: r[2], t[2], transmission_log_scale, incident_admittance[2],
+ * R, T, A. The physical transmission amplitude is t * exp(-log_scale).
+ * An invalid polarization or input length gives ten NaNs. */
+void tmm_coefficients(double lambda_nm, double theta_deg, int pol,
+                      double n0_re, double n0_im, double ns_re, double ns_im,
+                      const double *layers, int N, double *out);
+
+/* Returns the active layer count L or -1 on invalid input dimensions or
+ * polarization. out[6 + 6*L]: incident and substrate admittances, L+1
+ * interface admittances from front to substrate, then one admittance and
+ * one unclamped phase thickness (rad) per active layer. All are complex. */
+int tmm_interface_admittances(double lambda_nm, double theta_deg, int pol,
+                              double n0_re, double n0_im, double ns_re, double ns_im,
+                              const double *layers, int N, double *out);
+
+/* Same return as tmm_interface_admittances. S = 1 + L*max(pointsPerLayer, 2).
+ * out[4*S + L + 1]: four rows of S samples (depth in nm, squared semi-major
+ * axis of the E ellipse, tangential and normal |E|^2), then L+1 layer
+ * boundaries in nm. Unit incident amplitude gives tangential E of 1 in s
+ * and cos(theta_0) in p. In an absorbing medium the incident p ellipse
+ * can have e2 != 1. A shared boundary belongs to its incident-side layer. */
+int tmm_field_profile(double lambda_nm, double theta_deg, int pol,
+                      double n0_re, double n0_im, double ns_re, double ns_im,
+                      const double *layers, int N, int pointsPerLayer, double *out);
+
 void tmm_rta_spectrum(const double *lambdas, int nLam,
                       const double *theta_deg, int nTheta,
                       const double *n0arr, const double *nsarr,

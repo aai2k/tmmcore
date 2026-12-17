@@ -99,6 +99,10 @@ rta(stack, 550, { angle: 45, pol: 's' }).R;
 
 The phase calls take `'s'` or `'p'`. At normal incidence, where the two are the same, `pol` may be left out.
 
+## Amplitudes and fields
+
+Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitudes-and-fields) for complex amplitudes, the admittance at each interface and the electric field through a coating. Each method takes the same arguments on a WebAssembly instance.
+
 ## Turning on WebAssembly
 
 The JavaScript works on import. WebAssembly is opt-in: load the bytes, instantiate, and call the same names on the instance.
