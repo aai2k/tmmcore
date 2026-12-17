@@ -52,3 +52,7 @@ To sample a growing layer, use `monitor_curve` at a single wavelength or keep a 
 ## Amplitudes, fields and admittance
 
 Use `coefficients` for the complex amplitudes of a single polarization and `coefficient_jets` for their angular-frequency Taylor jets. Use `field_profile` for electric field through the stack and `interface_admittances` for the admittance seen at its interfaces. These calls use the same [optical conventions](getting-started.md#conventions).
+
+## Verification
+
+Run `cargo test` from the crate directory. The tests compare the Rust results with recorded JavaScript and C results, closed forms and [Essential Macleod reference designs](validation.md#against-essential-macleod). They check derivatives against finite differences and compare field profiles and admittances with the JavaScript version of TFStudio. The crate includes the reference data.

@@ -53,8 +53,4 @@ The [Rust guide](https://aai2k.github.io/tmmcore/rust/) shows the same stack ove
 
 Wavelengths and thicknesses are in nm. Angles are in degrees from the normal. Layers run from the incident medium to the substrate. Refractive indices are `n + ik`, with positive `k` for absorption. Power calls default to the mean of s and p at normal incidence. Phase calls require s or p at oblique incidence. The reported phase is in radians, with GD, GDD and TOD in fs, fs² and fs³.
 
-## Verification
-
-`cargo test` checks recorded JavaScript and C reference results, finite differences, closed forms and Essential Macleod reference designs. It also compares field profiles and admittances with JavaScript TFStudio. The tests run from the crate package with the same recorded inputs.
-
 [MIT licence](https://github.com/aai2k/tmmcore/blob/main/LICENSE) © Andrey Achapovsky
