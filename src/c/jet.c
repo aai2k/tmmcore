@@ -14,10 +14,6 @@
  * bound) is given once per jet. An output may be the same buffer as an input
  * of its shape. */
 
-static inline void jwrite(double *p, jet a) {
-    for (int i = 0; i < JET_N; i++) { p[2 * i] = a.c[i].re; p[2 * i + 1] = a.c[i].im; }
-}
-
 /* exp(f): e^{f0} at order 0, then (e^f)' = f'·e^f order by order. */
 static jet jexp_j(jet a) {
     jet o;

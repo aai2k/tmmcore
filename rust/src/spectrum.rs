@@ -1,7 +1,7 @@
 use crate::error::{Location, TmmError};
 use crate::lanes::{self, Chunk};
 use crate::stack::{check_index, check_thickness, solve};
-use crate::{Coefficients, Polarization};
+use crate::{Polarization, Rta};
 use num_complex::Complex64;
 
 /// A layer whose index is given at every wavelength of a grid.
@@ -30,6 +30,22 @@ pub struct PolarizedSpectrum {
     pub absorptance: Vec<f64>,
 }
 
+impl PolarizedSpectrum {
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            reflectance: Vec::with_capacity(n),
+            transmittance: Vec::with_capacity(n),
+            absorptance: Vec::with_capacity(n),
+        }
+    }
+
+    pub(crate) fn push(&mut self, rta: Rta) {
+        self.reflectance.push(rta.reflectance);
+        self.transmittance.push(rta.transmittance);
+        self.absorptance.push(rta.absorptance);
+    }
+}
+
 /// R, T and A in s and p over a wavelength grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spectrum {
@@ -38,6 +54,13 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        Self {
+            s: PolarizedSpectrum::with_capacity(n),
+            p: PolarizedSpectrum::with_capacity(n),
+        }
+    }
+
     /// Unpolarized light: the mean of s and p, entry by entry.
     pub fn average(&self) -> PolarizedSpectrum {
         let mean = |s: &[f64], p: &[f64]| s.iter().zip(p).map(|(s, p)| (s + p) / 2.0).collect();
@@ -76,22 +99,25 @@ pub fn spectrum(
     angles_deg: &[f64],
     stack: &GridStack,
 ) -> Result<Spectrum, TmmError> {
+    let [s, p] = channels(
+        wavelengths_nm,
+        angles_deg,
+        stack,
+        [Polarization::S, Polarization::P],
+    )?;
+    Ok(Spectrum { s, p })
+}
+
+/// One or both linear polarizations, in request order.
+pub(crate) fn channels<const N: usize>(
+    wavelengths_nm: &[f64],
+    angles_deg: &[f64],
+    stack: &GridStack,
+    polarizations: [Polarization; N],
+) -> Result<[PolarizedSpectrum; N], TmmError> {
     validate_grid(wavelengths_nm, angles_deg, stack)?;
     let n = wavelengths_nm.len();
-    let blank = || PolarizedSpectrum {
-        reflectance: Vec::with_capacity(n),
-        transmittance: Vec::with_capacity(n),
-        absorptance: Vec::with_capacity(n),
-    };
-    let mut out = Spectrum {
-        s: blank(),
-        p: blank(),
-    };
-    let push = |side: &mut PolarizedSpectrum, c: &Coefficients| {
-        side.reflectance.push(c.rta.reflectance);
-        side.transmittance.push(c.rta.transmittance);
-        side.absorptance.push(c.rta.absorptance);
-    };
+    let mut out = core::array::from_fn(|_| PolarizedSpectrum::with_capacity(n));
     let mut i = 0;
     while i < n {
         let chunk = Chunk {
@@ -100,12 +126,13 @@ pub fn spectrum(
             stack,
             start: i,
         };
-        if let Some(both) = lanes::solve(&chunk) {
-            for (s, p) in &both {
-                push(&mut out.s, s);
-                push(&mut out.p, p);
+        if let Some(rows) = lanes::solve(&chunk, polarizations) {
+            for row in &rows {
+                for (side, c) in out.iter_mut().zip(row) {
+                    side.push(c.rta);
+                }
             }
-            i += both.len();
+            i += rows.len();
             continue;
         }
         let angle_deg = if angles_deg.len() > 1 {
@@ -113,7 +140,7 @@ pub fn spectrum(
         } else {
             angles_deg[0]
         };
-        for (pol, side) in [(Polarization::S, &mut out.s), (Polarization::P, &mut out.p)] {
+        for (pol, side) in polarizations.into_iter().zip(&mut out) {
             let layers = stack.layers.iter().map(|l| (l.index[i], l.thickness_nm));
             let c = solve(
                 wavelengths_nm[i],
@@ -123,7 +150,7 @@ pub fn spectrum(
                 stack.substrate[i],
                 layers,
             );
-            push(side, &c);
+            side.push(c.rta);
         }
         i += 1;
     }

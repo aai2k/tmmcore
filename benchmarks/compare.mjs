@@ -4,8 +4,8 @@
  * Feeds tmmcore the same inputs that were fed to Steven Byrnes' `tmm` package
  * (a different author, a different language) and reports the disagreement.
  *
- * The inputs live in cases.json: wavelength grid, per-layer complex indices and
- * thicknesses, all precomputed. No dispersion evaluation, no material lookup,
+ * The coherent inputs in cases.json include the wavelength grid, per-layer
+ * complex indices and thicknesses. No dispersion evaluation, no material lookup,
  * no unit conversion happens on either side, so the only thing that differs
  * between the two implementations is the transfer-matrix mathematics itself.
  * The cases run at normal incidence and at 30° and 60°, where s and p part.
@@ -16,9 +16,10 @@
  * r_p = −r_s at normal incidence, and tmmcore the tilted admittances n/cosθ,
  * r_p = r_s there (Macleod 5th ed., §9.7.1, Eq. 9.36).
  *
- * Byrnes' outputs are committed in reference_byrnes.json so this runs with no
- * Python installed. If you would rather not trust a committed file, which is
- * a reasonable instinct, regenerate it; see benchmarks/README.md.
+ * The coherent outputs are in reference_byrnes.json. Stacks with incoherent
+ * layers and their inc_tmm results share rust/tests/data/incoherent.json
+ * with the Rust and Python tests. Only R and T apply to these stacks.
+ * See benchmarks/README.md to regenerate both files.
  *
  *   node benchmarks/compare.mjs
  */
@@ -34,6 +35,7 @@ const read = f => JSON.parse(readFileSync(join(HERE, f), 'utf8'));
 
 const cases = read('cases.json');
 const ref = read('reference_byrnes.json');
+const incoherent = read('../rust/tests/data/incoherent.json');
 
 const WASM_PATH = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
 const kernel = existsSync(WASM_PATH)
@@ -118,15 +120,33 @@ for (const r of rows) {
 const total = rows.reduce((a, r) => a + r.nLam * 4, 0);
 console.log(`\n${total} values of R and T compared across ${rows.length} cases, both polarizations,`);
 console.log(`and the complex r at each of their ${total / 2} pairs of wavelength and polarization.`);
-console.log(`Worst disagreement with an independently written implementation: ${e(worstAll)} in R and T, `
+console.log(`Worst coherent disagreement with Byrnes: ${e(worstAll)} in R and T, `
     + `${e(worstR)} in r`);
 
 // Double precision carries ~16 significant digits; accumulated round-off over a
 // 40-layer matrix product lands near 1e-14. Anything above this is a real
 // difference in the mathematics, not arithmetic noise.
 const LIMIT = 1e-12;
+
+function compareIncoherent(label, api) {
+    let worst = 0;
+    for (const { name, stack, wavelength, angle, pol, R, T } of incoherent) {
+        const actual = api.rta(stack, wavelength, { angle, pol });
+        const error = Math.max(Math.abs(actual.R - R), Math.abs(actual.T - T));
+        if (!Number.isFinite(error) || error > LIMIT) {
+            console.error(`${label} ${name}: expected R=${R}, T=${T}, got R=${actual.R}, T=${actual.T}`);
+        }
+        worst = Math.max(worst, error);
+    }
+    console.log(`${label} max |Δ| in R and T: ${e(worst)}`);
+    return worst;
+}
+
+console.log(`\nIncoherent layers: ${incoherent.length} polarized cases against Byrnes' inc_tmm`);
+const worstJS = compareIncoherent('JS', { rta });
+const worstWasm = kernel ? compareIncoherent('WASM', kernel) : 0;
 if (!kernel) console.log('\nNote: tmm_kernel.wasm not built; JavaScript path only.');
-const pass = worstAll <= LIMIT && worstR <= LIMIT;
+const pass = Math.max(worstAll, worstR, worstJS, worstWasm) <= LIMIT;
 console.log(pass
     ? '\nPASS : agreement is at the level of float64 accumulation noise.'
     : `\nFAIL : disagreement exceeds ${LIMIT}.`);

@@ -4,33 +4,49 @@
  */
 
 #include "tmm_internal.h"
+#include <float.h>
 
-/* ── Core TMM for one wavelength / polarization ──────────────────────────────
- * Faithful port of the R, T, A kernel in src/js/rta.js. `layers` is N triples [n_re, n_im, d_nm].
- * Writes R,T,A to out[0..2]. A layer whose thickness is not positive, NaN
- * included, is absent, exactly like the JS reference. */
+/* Both directions through every coherent block use the same real transverse
+ * invariant Re(n0) sin(theta0), including incidence from an absorbing slab. */
+typedef struct {
+    double lambda_nm;
+    incidence_t a;
+    int pol;
+    cx n0, ns;
+    const double *layers;
+    int N;
+    const double *incoherent;
+} rta_ray;
 
-static void tmm_core(double lambda_nm, double theta_deg, int pol,
-                     cx n0, cx ns, const double *layers, int N,
-                     double *outR, double *outT, double *outA) {
-    incidence_t a = incidence(theta_deg);
-    cx eta0 = layerAdmittance(n0, incidentCosTheta(n0, a), pol);
-    vec2 substrate = substrateVector(ns, snellCosTheta(n0, a, ns), pol);
+typedef struct { int index; vec2 field; int transparent; } block_end;
+/* E = 1 - R, retained separately when R rounds to one. */
+typedef struct { double R, T, E; cx r; int by_transmission; } block_power;
+/* Below this threshold subtracting from one loses at least seven digits. */
+#define ESCAPE_THRESHOLD 1e-7
 
+/* Walk the layers strictly between two media, in either direction. The
+ * incident and exit half-spaces have indices -1 and N. */
+static block_power coherent_block(const rta_ray *ray, block_end from, block_end to) {
+    const double *layers = ray->layers;
+    int step = from.index < to.index ? 1 : -1;
+    cx eta0 = from.field.y;
+    vec2 substrate = to.field;
     /* identity */
     mat2 M;
     M.a = cmk(1.0, 0.0); M.b = cmk(0.0, 0.0);
     M.c = cmk(0.0, 0.0); M.d = cmk(1.0, 0.0);
     double logScale = 0.0;
+    int by_transmission = from.transparent;
 
-    for (int i = 0; i < N; i++) {
+    for (int i = from.index + step; i != to.index; i += step) {
         cx n = cmk(layers[3 * i + 0], layers[3 * i + 1]);
         double d = layers[3 * i + 2];
         if (!(d > 0.0)) continue;
-        cx cosThetaJ = snellCosTheta(n0, a, n);
-        mat2 Mj = layerMatrix(n, d, lambda_nm, cosThetaJ, pol);
+        by_transmission &= n.im == 0.0;
+        cx cosThetaJ = snellCosTheta(ray->n0, ray->a, n);
+        mat2 Mj = layerMatrix(n, d, ray->lambda_nm, cosThetaJ, ray->pol);
         M = matmul(M, Mj);
-        logScale += layerLogScale(n, d, lambda_nm, cosThetaJ) + rescaleMatrix(&M);
+        logScale += layerLogScale(n, d, ray->lambda_nm, cosThetaJ) + rescaleMatrix(&M);
     }
 
     vec2 BC = cmatvec(M, substrate);
@@ -39,31 +55,184 @@ static void tmm_core(double lambda_nm, double theta_deg, int pol,
     cx r = cdiv(csub(eta0B, C), cadd(eta0B, C));
     cx t = cmul(cdiv(cmul(cmk(2.0, 0.0), eta0), cadd(eta0B, C)), substrate.x);
 
-    double R = cabs2(r);
     double T = transmittedFlux(substrate) / eta0.re * cabs2(t) * exp(-2.0 * logScale);
     if (T < 0.0) T = 0.0;
-    double A = layerAbsorptance(R, T, eta0, r);
+    /* Power into the exit medium is transmitted, even if it absorbs.
+     * From a transparent medium, lossless films therefore give E = T. */
+    double R = cabs2(r);
+    double E = by_transmission ? T : 1.0 - R;
+    block_power result = { R, T, E, r, by_transmission };
+    return result;
+}
+
+/* Macleod 5th ed., p. 44, Eq. 2.120. Carry the normal flux unchanged
+ * through clear films instead of subtracting nearly equal field products
+ * at the front of a mirror. A common field scale cancels in the ratio. */
+static double entrance_flux(const rta_ray *ray, block_end from, block_end to, double fallback) {
+    vec2 field = to.field;
+    double flux = transmittedFlux(field);
+    int step = to.index < from.index ? 1 : -1;
+    for (int i = to.index + step; i != from.index; i += step) {
+        double d = ray->layers[3 * i + 2];
+        if (!(d > 0.0)) continue;
+        cx n = cmk(ray->layers[3 * i], ray->layers[3 * i + 1]);
+        cx cosine = snellCosTheta(ray->n0, ray->a, n);
+        field = cmatvec(layerMatrix(n, d, ray->lambda_nm, cosine, ray->pol), field);
+        double scale = fmax(fmax(fabs(field.x.re), fabs(field.x.im)),
+                            fmax(fabs(field.y.re), fabs(field.y.im)));
+        if (!(scale > 0.0 && isfinite(scale))) return fallback;
+        field.x = cmk(field.x.re / scale, field.x.im / scale);
+        field.y = cmk(field.y.re / scale, field.y.im / scale);
+        /* A thick evanescent film may also have a scale removed by layerMatrix. */
+        flux = n.im == 0.0
+            ? flux * exp(-2.0 * layerLogScale(n, d, ray->lambda_nm, cosine)) / (scale * scale)
+            : transmittedFlux(field);
+    }
+    cx eta0 = from.field.y;
+    /* With absorbing incidence, 1 - R depends on both parts of B conj(C).
+     * Expand |eta B + C|² - |eta B - C|² before taking their ratio. */
+    double imag = field.x.im * field.y.re - field.x.re * field.y.im;
+    double E = 4.0 * (eta0.re * flux - eta0.im * imag) / cabs2(cadd(cmul(eta0, field.x), field.y));
+    return isfinite(E) ? E : fallback;
+}
+
+static block_power mixed_block(const rta_ray *ray, block_end from, block_end to) {
+    block_power power = coherent_block(ray, from, to);
+    if (!power.by_transmission && fabs(power.E) < ESCAPE_THRESHOLD) {
+        power.E = entrance_flux(ray, from, to, power.E);
+    }
+    return power;
+}
+
+/* Irradiance addition, Macleod 5th ed. §2.14, pp. 60-63, Eqs. 2.165,
+ * 2.168-2.169, with the two directional transmittances of Byrnes,
+ * arXiv:1603.02720, p. 12, Eqs. 25-30. Rear powers include propagation
+ * through the joining slab. Summing from the back avoids dividing by T. */
+static block_power prepend_block(const rta_ray *ray, block_end left, block_end right,
+                                 block_power rear) {
+    block_power front = mixed_block(ray, left, right);
+    if (right.index == ray->N || front.T == 0.0) return front;
+    if (rear.R == 0.0) {
+        front.T *= rear.T;
+        return front;
+    }
+
+    block_power reverse = mixed_block(ray, right, left);
+    double denom = 1.0 - reverse.R * rear.R;
+    /* Macleod Eq. 2.166, p. 61: use the escaping powers of the two
+     * reflectors instead of subtracting their near-unit product from one. */
+    if (right.transparent || fabs(denom) < ESCAPE_THRESHOLD) denom = reverse.E + reverse.R * rear.E;
+    if (denom <= 0.0) {
+        front.T = 0.0;
+        return front;
+    }
+    double gain = front.T / denom;
+    double returned = gain * rear.R * reverse.T;
+    front.R += returned;
+    if (!front.by_transmission) front.E -= returned;
+    else if (right.transparent) front.E = gain * rear.E;
+    else front.E *= 1.0 - rear.R * reverse.T / denom;
+    front.T = gain * rear.T;
+    return front;
+}
+
+/* At the critical angle compare the indices before rounding the cosine
+ * (Macleod Eq. 9.5). At matched grazing incidence the direct cosine still
+ * carries the angle when its sine has rounded to one. */
+static cx slab_cosine(const rta_ray *ray, cx n) {
+    double a = fabs(ray->n0.re * ray->a.sin0.re);
+    if (n.im == 0.0 && n.re != ray->n0.re) {
+        if (n.re < a) return cmk(0.0, sqrt((a - n.re) * (a + n.re)) / n.re);
+        /* The sine can round down by one ulp, as it does at 30 degrees. */
+        if (n.re - a <= DBL_EPSILON * n.re) return cmk(0.0, 0.0);
+    }
+    return snellCosTheta(ray->n0, ray->a, n);
+}
+
+/* A lossless slab at or above its critical angle has no propagating
+ * channel. For an absorbing slab use Im(n cos theta) (Byrnes Eq. 26). */
+static double slab_log_pass(cx n, cx cosine, double d_nm, double lambda_nm) {
+    if (n.im == 0.0) return cosine.im == 0.0 && cosine.re != 0.0 ? 0.0 : -INFINITY;
+    return -4.0 * PI * cmul(n, cosine).im * d_nm / lambda_nm;
+}
+
+static block_power mixed_power(const rta_ray *ray, block_end incident, block_end right) {
+    const double *layers = ray->layers;
+    block_power rear = { 0 };
+    for (int i = ray->N - 1; i >= 0; i--) {
+        double d = layers[3 * i + 2];
+        if (!ray->incoherent[i] || !(d > 0.0)) continue;
+        cx n = cmk(layers[3 * i], layers[3 * i + 1]);
+        cx cosine = slab_cosine(ray, n);
+        double log_pass = slab_log_pass(n, cosine, d, ray->lambda_nm);
+        double pass = exp(log_pass);
+        block_end left = { i, substrateVector(n, cosine, ray->pol), n.im == 0.0 };
+        if (pass == 0.0) {
+            rear.R = rear.T = 0.0;
+            rear.E = 1.0;
+        } else {
+            rear = prepend_block(ray, left, right, rear);
+            double round_trip = pass * pass;
+            /* Even when pass rounds to one, its loss can exceed a mirror's E. */
+            rear.E = -expm1(2.0 * log_pass) + round_trip * rear.E;
+            rear.R *= round_trip;
+            rear.T *= pass;
+        }
+        right = left;
+    }
+    return prepend_block(ray, incident, right, rear);
+}
+
+static void tmm_core(const rta_ray *ray, double *outR, double *outT, double *outA) {
+    cx eta0 = layerAdmittance(ray->n0, incidentCosTheta(ray->n0, ray->a), ray->pol);
+    cx cosine = snellCosTheta(ray->n0, ray->a, ray->ns);
+    block_end incident = { -1, { cmk(1.0, 0.0), eta0 }, ray->n0.im == 0.0 };
+    block_end substrate = { ray->N, substrateVector(ray->ns, cosine, ray->pol), ray->ns.im == 0.0 };
+    block_power power = ray->incoherent
+        ? mixed_power(ray, incident, substrate)
+        : coherent_block(ray, incident, substrate);
+    /* Only the reflection of the first block interferes with the incident
+     * wave in an absorbing ambient (Macleod §2.13, Eq. 2.163). */
+    double A = layerAbsorptance(power.R, power.T, eta0, power.r);
     if (A < 0.0) A = 0.0;
 
-    *outR = R; *outT = T; *outA = A;
+    *outR = power.R; *outT = power.T; *outA = A;
+}
+
+static int valid_rta_inputs(int pol, const double *incoherent, int N) {
+    if (N < 0 || (pol != 0 && pol != 1)) return 0;
+    if (!incoherent) return 1;
+    for (int i = 0; i < N; i++) {
+        if (incoherent[i] != 0.0 && incoherent[i] != 1.0) return 0;
+    }
+    return 1;
 }
 
 /* ── Exported: R, T, A at one wavelength ─────────────────────────────────────
  * `layers` is N triples [n_re, n_im, d_nm], incident side first.
  * out[0..2] = R, T, A. */
 
+TMM_EXPORT("tmm_rta_mixed")
+void tmm_rta_mixed(double lambda_nm, double theta_deg, int pol,
+                   double n0_re, double n0_im, double ns_re, double ns_im,
+                   const double *layers, int N, const double *incoherent, double *out) {
+    if (!valid_rta_inputs(pol, incoherent, N)) {
+        fill_nan(out, 3);
+        return;
+    }
+    rta_ray ray = { lambda_nm, incidence(theta_deg), pol, cmk(n0_re, n0_im),
+                    cmk(ns_re, ns_im), layers, N, incoherent };
+    tmm_core(&ray, &out[0], &out[1], &out[2]);
+}
+
 TMM_EXPORT("tmm_rta")
 void tmm_rta(double lambda_nm, double theta_deg, int pol,
              double n0_re, double n0_im, double ns_re, double ns_im,
              const double *layers, int N, double *out) {
-    tmm_core(lambda_nm, theta_deg, pol,
-             cmk(n0_re, n0_im), cmk(ns_re, ns_im), layers, N,
-             &out[0], &out[1], &out[2]);
+    tmm_rta_mixed(lambda_nm, theta_deg, pol != 0, n0_re, n0_im, ns_re, ns_im, layers, N, NULL, out);
 }
 
-/* ── Exported: R, T, A over a wavelength grid, s and p ───────────────────────
- * The whole grid in one call, both polarizations, so a caller crossing a
- * language boundary pays for it once per spectrum.
+/* ── R, T, A over a wavelength grid, one or both polarizations ──────────────
  *
  * Memory layout (all f64, caller-owned):
  *   lambdas   : nLam                    wavelengths (nm)
@@ -72,8 +241,69 @@ void tmm_rta(double lambda_nm, double theta_deg, int pol,
  *   nsarr     : nLam × 2  [re, im]      substrate ñ per λ
  *   matNK     : N × nLam × 2            per-layer ñ per λ, layout [layer][λ][re,im]
  *   thick     : N                       layer thicknesses (nm)
- * Outputs (each nLam):
- *   outRs,outTs,outAs  (s-pol)   outRp,outTp,outAp  (p-pol) */
+ * Outputs (each nLam): R, T, A for the requested polarization, or two
+ * such triples in s, p order when both are requested. */
+
+static void rta_grid(const grid_layout *g, const double *incoherent,
+                     int pol, int nPol, double **out) {
+    int valid = valid_rta_inputs(pol, incoherent, g->N);
+    /* Reusable per-λ layer scratch [n_re, n_im, d] × N. */
+    double *layers = NULL;
+    if (valid && g->N > 0) {
+        layers = (double *)malloc(sizeof(double) * 3 * g->N);
+        valid = layers != NULL;
+    }
+    if (!valid) {
+        for (int o = 0; o < 3 * nPol; o++) fill_nan(out[o], g->nLam);
+        return;
+    }
+
+    for (int li = 0; li < g->nLam; li++) {
+        double theta = theta_at(g->theta_deg, g->nTheta, li);
+        cx n0 = cmk(g->n0arr[2 * li], g->n0arr[2 * li + 1]);
+        cx ns = cmk(g->nsarr[2 * li], g->nsarr[2 * li + 1]);
+        layers_at(g, li, layers);
+        rta_ray ray = { g->lambdas[li], incidence(theta), pol, n0, ns, layers, g->N, incoherent };
+        tmm_core(&ray, &out[0][li], &out[1][li], &out[2][li]);
+        if (nPol == 1) continue;
+        if (theta != 0.0) {
+            ray.pol = 1;
+            tmm_core(&ray, &out[3][li], &out[4][li], &out[5][li]);
+            continue;
+        }
+        /* At normal incidence the two tilted admittances coincide
+         * (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7). */
+        out[3][li] = out[0][li];
+        out[4][li] = out[1][li];
+        out[5][li] = out[2][li];
+    }
+
+    free(layers);
+}
+
+TMM_EXPORT("tmm_rta_spectrum_polarized")
+void tmm_rta_spectrum_polarized(const double *lambdas, int nLam,
+                                const double *theta_deg, int nTheta, int pol,
+                                const double *n0arr, const double *nsarr,
+                                const double *matNK, const double *thick, int N,
+                                double *outR, double *outT, double *outA) {
+    const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
+    double *out[3] = { outR, outT, outA };
+    rta_grid(&g, NULL, pol, 1, out);
+}
+
+TMM_EXPORT("tmm_rta_spectrum_mixed")
+void tmm_rta_spectrum_mixed(const double *lambdas, int nLam,
+                            const double *theta_deg, int nTheta,
+                            const double *n0arr, const double *nsarr,
+                            const double *matNK, const double *thick, int N,
+                            const double *incoherent,
+                            double *outRs, double *outTs, double *outAs,
+                            double *outRp, double *outTp, double *outAp) {
+    const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
+    double *out[6] = { outRs, outTs, outAs, outRp, outTp, outAp };
+    rta_grid(&g, incoherent, 0, 2, out);
+}
 
 TMM_EXPORT("tmm_rta_spectrum")
 void tmm_rta_spectrum(const double *lambdas, int nLam,
@@ -82,24 +312,6 @@ void tmm_rta_spectrum(const double *lambdas, int nLam,
                       const double *matNK, const double *thick, int N,
                       double *outRs, double *outTs, double *outAs,
                       double *outRp, double *outTp, double *outAp) {
-    const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
-    /* Reusable per-λ layer scratch [n_re, n_im, d] × N. */
-    double *layers = (N > 0) ? (double *)malloc(sizeof(double) * 3 * N) : NULL;
-    if (N > 0 && !layers) {
-        double *outs[6] = { outRs, outTs, outAs, outRp, outTp, outAp };
-        for (int o = 0; o < 6; o++) fill_nan(outs[o], nLam);
-        return;
-    }
-
-    for (int li = 0; li < nLam; li++) {
-        double lam = lambdas[li];
-        double theta = theta_at(theta_deg, nTheta, li);
-        cx n0 = cmk(n0arr[2 * li + 0], n0arr[2 * li + 1]);
-        cx ns = cmk(nsarr[2 * li + 0], nsarr[2 * li + 1]);
-        layers_at(&g, li, layers);
-        tmm_core(lam, theta, 0, n0, ns, layers, N, &outRs[li], &outTs[li], &outAs[li]);
-        tmm_core(lam, theta, 1, n0, ns, layers, N, &outRp[li], &outTp[li], &outAp[li]);
-    }
-
-    if (layers) free(layers);
+    tmm_rta_spectrum_mixed(lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N, NULL,
+                           outRs, outTs, outAs, outRp, outTp, outAp);
 }

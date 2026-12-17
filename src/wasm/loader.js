@@ -18,14 +18,14 @@
 
 import { stackCalls } from '../js/calls.js';
 import { checkedStack, pairOf } from '../js/stack.js';
-import { memoryMethods, writeStackLayers, STACK } from './memory.js';
+import { memoryMethods } from './memory.js';
 import { wasmJetCalls } from './jet.js';
 import { rtaMethods, rtaSpectrumWasm } from './rta.js';
 import {
     derivativeMethods, jacobianSpectrumWasm, hessianSpectrumWasm, needleScanSpectrumWasm,
 } from './derivatives.js';
 import {
-    growingMethods, growingCalls, monitorCurveWasm, depositionSpectraWasm, growingStackWasm,
+    growingMethods, monitorCurveWasm, depositionSpectraWasm, growingStackWasm,
 } from './growing.js';
 import { phaseMethods, phaseSpectrumWasm, phaseJacobianSpectrumWasm } from './phase.js';
 
@@ -46,15 +46,15 @@ function wasmImports() {
 // A stack of an R/T call at one wavelength as the instance takes it: the media
 // as [re, im], the layers as given, which writeStackLayers puts in kernel
 // memory.
-function instancePointStack(stack) {
-    const { incident, substrate, layers } = checkedStack(stack, null);
-    return { n0: [incident.n, incident.k ?? 0], ns: [substrate.n, substrate.k ?? 0], layers };
+function instancePointStack(stack, allowIncoherent = false) {
+    const { incident, substrate, layers, incoherent } = checkedStack(stack, null, allowIncoherent);
+    return { n0: pairOf(incident), ns: pairOf(substrate), layers, incoherent };
 }
 
 // A stack of an R/T call over a grid as the instance takes it, the indices as
 // given (memory.js, STACK).
-function instanceGridStack(stack, nLam) {
-    const checked = checkedStack(stack, nLam);
+function instanceGridStack(stack, nLam, allowIncoherent = false) {
+    const checked = checkedStack(stack, nLam, allowIncoherent);
     return { ...checked, thick: checked.layers.map(layer => layer.d) };
 }
 
@@ -68,39 +68,49 @@ function wasmKernels(wasm) {
     return {
         pointStack: instancePointStack,
         gridStack: instanceGridStack,
-        rta: (lambda, theta, pol, media) => wasm._rta(lambda, theta, code(pol), media, writeStackLayers),
-        jacobian: (lambda, theta, pol, media) => wasm._jacobian(lambda, theta, code(pol), media, writeStackLayers),
-        hessian: (lambda, theta, pol, media) => wasm._hessian(lambda, theta, code(pol), media, writeStackLayers),
+        rta: (lambda, theta, pol, media) => wasm._rta(lambda, theta, code(pol), media),
+        jacobian: (lambda, theta, pol, media) => wasm._jacobian(lambda, theta, code(pol), media),
+        hessian: (lambda, theta, pol, media) => wasm._hessian(lambda, theta, code(pol), media),
         needleScan: (lambda, theta, pol, media, { candidates, fractions }) => wasm._needleScan(lambda, theta,
-            code(pol), { ...media, candidates: candidates.map(pairOf), fractions }, writeStackLayers),
-        phase: (lambda, theta, pol, media, sine) =>
-            wasm._phase(lambda, theta, code(pol), media, { sinTheta0Jet: sine }),
+            code(pol), { ...media, candidates: candidates.map(pairOf), fractions }),
+        phase: (lambda, theta, pol, media, sine) => wasm._phase(lambda, theta, code(pol), media, sine),
         phaseJacobian: (lambda, theta, pol, media, sine) =>
-            wasm._phaseJacobian(lambda, theta, code(pol), media, { sinTheta0Jet: sine }),
-        rtaSpectrum: grid => rtaSpectrumWasm(wasm, grid, STACK),
+            wasm._phaseJacobian(lambda, theta, code(pol), media, sine),
+        coefficientJets: (lambda, theta, pol, media, sine) =>
+            wasm._coefficientJets(lambda, theta, code(pol), media, sine),
+        coefficientThicknessJets: (lambda, theta, pol, media, sine) =>
+            wasm._coefficientThicknessJets(lambda, theta, code(pol), media, sine),
+        coefficientPhaseDispersion: (coefficientJet, logScale = 0) =>
+            wasm._coefficientPhaseDispersion(coefficientJet, logScale),
+        coefficientPhaseThicknessDerivatives: (coefficientJet, thicknessJets) =>
+            wasm._coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJets),
+        rtaSpectrum: grid => rtaSpectrumWasm(wasm, grid),
+        rtaSpectrumPolarized: (grid, pol) => rtaSpectrumWasm(wasm, grid, code(pol)),
         jacobianSpectrum: (grid, pol) => jacobianSpectrumWasm(wasm, grid, code(pol)),
         hessianSpectrum: (grid, pol) => hessianSpectrumWasm(wasm, grid, code(pol)),
         needleScanSpectrum: (grid, pol, { candidates, fractions }) =>
-            needleScanSpectrumWasm(wasm, grid, code(pol), { candNK: candidates, fracs: fractions }, STACK),
+            needleScanSpectrumWasm(wasm, grid, code(pol), { candNK: candidates, fracs: fractions }),
         phaseSpectrum: (grid, pol) => phaseSpectrumWasm(wasm, grid, code(pol)),
         phaseJacobianSpectrum: (grid, pol) => phaseJacobianSpectrumWasm(wasm, grid, code(pol)),
         monitorCurve: (lambda, theta, { n0, ns, layers }, { top, thicknesses }) => monitorCurveWasm(wasm,
-            { lambda_nm: lambda, theta_deg: theta, n0, ns, base: layers, top, thicknesses }, writeStackLayers),
+            { lambda_nm: lambda, theta_deg: theta, n0, ns, base: layers, top, thicknesses }),
         depositionSpectra: ({ layers, thick, ...grid }) =>
-            depositionSpectraWasm(wasm, { ...grid, layers: [...layers].reverse(), thick: [...thick].reverse() }, STACK),
-        growingStack: grid => growingStackWasm(wasm, grid, STACK),
+            depositionSpectraWasm(wasm, { ...grid, layers: [...layers].reverse(), thick: [...thick].reverse() }),
+        growingStack: grid => growingStackWasm(wasm, grid),
     };
 }
 
 // Every kernel export of the C kernel. Each is bound as `_<name>` on the
 // instance; a module missing any of them is refused.
 const KERNEL_EXPORTS = [
-    'tmm_rta', 'tmm_rta_spectrum',
+    'tmm_rta', 'tmm_rta_spectrum', 'tmm_rta_spectrum_polarized', 'tmm_rta_mixed', 'tmm_rta_spectrum_mixed',
     'tmm_jacobian', 'tmm_jacobian_spectrum',
     'tmm_hessian', 'tmm_hessian_spectrum',
     'tmm_needle_scan', 'tmm_needle_scan_spectrum',
     'tmm_phase', 'tmm_phase_spectrum',
     'tmm_phase_jacobian', 'tmm_phase_jacobian_spectrum',
+    'tmm_coefficient_jets', 'tmm_coefficient_thickness_jets',
+    'tmm_coefficient_phase_dispersion', 'tmm_coefficient_phase_thickness_derivatives',
     'tmm_monitor_curve', 'tmm_deposition_spectra',
     'tmm_growing_stack_create', 'tmm_growing_stack_set_top',
     'tmm_growing_stack_sample', 'tmm_growing_stack_free',
@@ -133,7 +143,7 @@ export class TmmWasmInstance {
         this._scratchPtr = 0;   // persistent per-call scratch arena (lazy)
         this._scratchN = 0;
         const calls = stackCalls(wasmKernels(this));
-        Object.assign(this, wasmJetCalls(this), calls, growingCalls(this, calls));
+        Object.assign(this, wasmJetCalls(this), calls);
     }
 }
 

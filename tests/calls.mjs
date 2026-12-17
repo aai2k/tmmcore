@@ -29,7 +29,7 @@
  *     refused; two index values read as two wavelengths in a grid call and are
  *     refused at one wavelength
  *
- * The names of 0.4 are in old_names.mjs. Skips cleanly if tmm_kernel.wasm has
+ * The migration checks are in old_names.mjs. Skips cleanly if tmm_kernel.wasm has
  * not been built.
  *
  *   node tests/calls.mjs

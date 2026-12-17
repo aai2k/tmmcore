@@ -12,7 +12,7 @@
 
 [![npm](https://img.shields.io/npm/v/tmmcore)](https://www.npmjs.com/package/tmmcore) [![PyPI](https://img.shields.io/pypi/v/tmmcore)](https://pypi.org/project/tmmcore/) [![crates.io](https://img.shields.io/crates/v/tmmcore)](https://crates.io/crates/tmmcore) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**[Documentation](https://aai2k.github.io/tmmcore/)** · **[Getting started](https://aai2k.github.io/tmmcore/getting-started/)** · **[API](https://aai2k.github.io/tmmcore/api/)** · **[Python](https://aai2k.github.io/tmmcore/python/)** · **[Validation](https://aai2k.github.io/tmmcore/validation/)**
+**[Documentation](https://aai2k.github.io/tmmcore/)** · **[API reference](https://aai2k.github.io/tmmcore/api/)**
 
 </div>
 
@@ -20,7 +20,7 @@ Takes a stack of layers and returns reflectance, transmittance and absorptance f
 
 It also computes phase, group delay, GDD and third-order dispersion, by carrying the same matrix in third-order Taylor arithmetic. They are exact frequency derivatives, so they do not depend on the wavelength grid and there is no finite-difference step to tune, and their thickness derivatives come from the same call.
 
-The kernel is available in JavaScript, C, Python, WebAssembly and Rust. The JavaScript has no dependencies and works on import. WebAssembly is opt-in and, over a wavelength grid, about an order of magnitude faster than the JavaScript.
+The kernel is available in JavaScript, WebAssembly, Python, Rust and C. For a plate coated on both faces, mark the glass layer with `incoherent: true` in `rta` or `rtaSpectrum`. The coatings retain their interference fringes.
 
 ## Install
 
@@ -30,7 +30,7 @@ npm install tmmcore
 
 The WebAssembly binary ships prebuilt, so nothing is compiled at install time. For Python, `pip install tmmcore`; see [Python](https://aai2k.github.io/tmmcore/python/).
 
-For Rust, `cargo add tmmcore`. See the [crate README](./rust/README.md) and [Rust documentation on docs.rs](https://docs.rs/tmmcore).
+For Rust, `cargo add tmmcore`. See the [crate README](https://github.com/aai2k/tmmcore/blob/main/rust/README.md) and [Rust documentation on docs.rs](https://docs.rs/tmmcore).
 
 ## Use
 
@@ -68,11 +68,13 @@ const mean = values => values.reduce((sum, v) => sum + v, 0) / values.length;
 console.log(`${(100 * mean(coated.R)).toFixed(2)} %`);   // 0.25 %, against 4.25 % for bare glass
 ```
 
-The R/T, derivative, needle and phase calls all take a stack, a wavelength or a list of them, and `{ angle, pol }`: the angle of incidence in degrees, 0 when left out, and `'s'`, `'p'` or `'avg'`, the mean of the two. `'avg'` is the default in the R/T, derivative and needle calls; the phase calls take `'s'` or `'p'`, and may leave it out at normal incidence. The needle calls also take `candidates`, the materials they try inserting. The [API reference](https://aai2k.github.io/tmmcore/api/) lists them.
+Pass all wavelengths to `rtaSpectrum` in one call. It returns both polarizations, plus their mean by default. For a coherent band in just one polarization, use `rtaSpectrumPolarized(stack, lams, { angle: 45, pol: 's' })`. It returns only `R`, `T` and `A`. With a separate mask for thick layers, use `rtaMixed` or `rtaSpectrumMixed`.
+
+Use [`coefficientJets` and `coefficientThicknessJets`](https://aai2k.github.io/tmmcore/api/#coefficient-jets) for complex amplitudes and their frequency and thickness derivatives. Code using the 0.4 names can follow the [0.6 migration table](https://aai2k.github.io/tmmcore/api/#the-names-of-04).
+
+Angles are in degrees from the normal. The [API reference](https://aai2k.github.io/tmmcore/api/) covers polarization, sampled indices, derivatives and phase.
 
 ## Conventions
-
-Check these before comparing results with another code.
 
 | | |
 |---|---|
@@ -86,15 +88,12 @@ Check these before comparing results with another code.
 
 This is the complex conjugate of Macleod's convention. R, T and A are the same under conjugation; the phase calls report phase in Macleod's convention, as [Units and signs](https://aai2k.github.io/tmmcore/api/#units-and-signs) explains. [Getting started](https://aai2k.github.io/tmmcore/getting-started/#conventions) adds the conventions for an absorbing incident medium.
 
-## Documentation
+## Language guides
 
-- [Getting started](https://aai2k.github.io/tmmcore/getting-started/)
-- [API reference](https://aai2k.github.io/tmmcore/api/)
+- [JavaScript and WebAssembly](https://aai2k.github.io/tmmcore/getting-started/)
 - [Python](https://aai2k.github.io/tmmcore/python/)
-- [Examples](https://aai2k.github.io/tmmcore/examples/)
-- [Validation](https://aai2k.github.io/tmmcore/validation/)
-- [Comparison with other TMM packages](https://aai2k.github.io/tmmcore/comparison/)
-- [Changelog](./CHANGELOG.md)
+- [Rust](https://aai2k.github.io/tmmcore/rust/)
+- [C](https://aai2k.github.io/tmmcore/c/)
 
 ## Using the C directly
 
@@ -104,7 +103,7 @@ The C in `src/c` is C99 with no dependencies beyond libm. Copy the folder into a
 cc -std=c99 -O2 -c src/c/tmm_kernel.c
 ```
 
-[C](https://aai2k.github.io/tmmcore/api/#c) in the API reference describes the arrays the calls take and write.
+The [C examples](https://aai2k.github.io/tmmcore/c-examples/) show how to read the output arrays.
 
 ## Licence
 

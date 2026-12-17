@@ -1,8 +1,8 @@
 use crate::grid::PowerGrid;
 use crate::{
     Complex64, GridValues, Hessian, HessianSpectrum, Jacobian, JacobianSpectrum, NeedleScan,
-    Polarization, PolarizedSpectrum, Rta, RtaDerivative, SpectralStack, Stack, TmmError,
-    coefficients, derivatives, spectrum, thickness_hessian, thickness_jacobian,
+    Polarization, PolarizedSpectrum, Rta, RtaDerivative, SpectralStack, Spectrum, Stack, TmmError,
+    coefficients, derivatives, mixed, spectrum, thickness_hessian, thickness_jacobian,
 };
 
 /// Selects the linear polarization or the equal-power average of s and p.
@@ -65,6 +65,40 @@ pub fn rta(stack: &Stack<'_>, wavelength_nm: f64, options: RtaOptions) -> Result
     )
 }
 
+/// R, T and A when reflections across one or more thick layers add in power.
+///
+/// Pass one flag per layer in incident-to-substrate order, including absent
+/// layers. `true` discards phase across that layer but retains its absorption.
+/// A lossless incoherent layer at or above its critical angle carries no power
+/// across the gap. To model evanescent coupling through a thin gap use `false`.
+/// The s and p powers are combined only after all internal reflections.
+///
+/// Only this call and [`rta_spectrum_mixed`] accept incoherent layers. An
+/// all-false mask gives [`rta`].
+pub fn rta_mixed(
+    stack: &Stack<'_>,
+    incoherent: &[bool],
+    wavelength_nm: f64,
+    options: RtaOptions,
+) -> Result<Rta, TmmError> {
+    if !mixed::has_slabs(stack, incoherent)? {
+        return rta(stack, wavelength_nm, options);
+    }
+    crate::stack::check_point(wavelength_nm, options.angle_deg, stack)?;
+    options.polarization.evaluate(
+        |pol| {
+            Ok(mixed::solve(
+                stack,
+                incoherent,
+                wavelength_nm,
+                options.angle_deg,
+                pol,
+            ))
+        },
+        average_rta,
+    )
+}
+
 /// The requested power channels and the separate s and p channels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtaSpectrum {
@@ -74,7 +108,8 @@ pub struct RtaSpectrum {
 }
 
 /// R, T and A at each wavelength in nm. Each index and the angle may be
-/// constant or sampled once per wavelength.
+/// constant or sampled once per wavelength. For only one polarization use
+/// [`rta_spectrum_polarized`].
 pub fn rta_spectrum(
     stack: &SpectralStack<'_>,
     wavelengths_nm: &[f64],
@@ -82,16 +117,54 @@ pub fn rta_spectrum(
 ) -> Result<RtaSpectrum, TmmError> {
     let grid = PowerGrid::new(stack, wavelengths_nm.len(), options.angle_deg)?;
     let result = spectrum(wavelengths_nm, grid.angles(), &grid.stack)?;
-    let rta = match options.polarization {
+    Ok(select_spectrum(result, options.polarization))
+}
+
+/// R, T and A of a coherent stack for one linear polarization only.
+/// Angles are in degrees from the normal, constant or sampled per wavelength.
+/// The result matches the corresponding s or p channel of [`rta_spectrum`].
+pub fn rta_spectrum_polarized(
+    stack: &SpectralStack<'_>,
+    wavelengths_nm: &[f64],
+    angle_deg: GridValues<'_, f64>,
+    polarization: Polarization,
+) -> Result<PolarizedSpectrum, TmmError> {
+    let grid = PowerGrid::new(stack, wavelengths_nm.len(), angle_deg)?;
+    let [side] = spectrum::channels(wavelengths_nm, grid.angles(), &grid.stack, [polarization])?;
+    Ok(side)
+}
+
+/// [`rta_mixed`] on a wavelength grid in nm, with one flag per layer for
+/// the whole grid. Indices and angles may be constant or sampled. Returns
+/// the requested powers and the separate s and p spectra as in [`rta_spectrum`].
+///
+/// # Example
+#[doc = concat!("\n```rust\n", include_str!("../examples/coated_plate.rs"), "```")]
+pub fn rta_spectrum_mixed(
+    stack: &SpectralStack<'_>,
+    incoherent: &[bool],
+    wavelengths_nm: &[f64],
+    options: RtaOptions<GridValues<'_, f64>>,
+) -> Result<RtaSpectrum, TmmError> {
+    if !mixed::has_slabs(stack, incoherent)? {
+        return rta_spectrum(stack, wavelengths_nm, options);
+    }
+    let grid = PowerGrid::new(stack, wavelengths_nm.len(), options.angle_deg)?;
+    let result = mixed::spectrum(&grid, incoherent, wavelengths_nm)?;
+    Ok(select_spectrum(result, options.polarization))
+}
+
+fn select_spectrum(result: Spectrum, polarization: PowerPolarization) -> RtaSpectrum {
+    let rta = match polarization {
         PowerPolarization::S => result.s.clone(),
         PowerPolarization::P => result.p.clone(),
         PowerPolarization::Average => result.average(),
     };
-    Ok(RtaSpectrum {
+    RtaSpectrum {
         rta,
         s: result.s,
         p: result.p,
-    })
+    }
 }
 
 /// R, T and A and their exact derivatives per nm of layer thickness.

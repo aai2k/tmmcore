@@ -73,6 +73,7 @@ function maxAbsDiff(a, b) {
     let m = 0;
     for (let i = 0; i < a.length; i++) {
         const d = Math.abs(a[i] - b[i]);
+        if (!Number.isFinite(d)) return Infinity;
         if (d > m) m = d;
     }
     return m;
@@ -94,14 +95,18 @@ for (const c of cases) {
     const stack = stackOf(c);
     const j = specJS(c, stack), w = specWasm(c, stack);
     const dW = compare(j, w);
-    let dPY = null;
+    let dPY = null, dWPY = null;
     if (py) {
         const p = py.results.find(r => r.name === c.name);
-        if (p) dPY = compare(j, { Rs: p.Rs, Ts: p.Ts, Rp: p.Rp, Tp: p.Tp });
+        if (p) {
+            dPY = compare(j, p);
+            dWPY = compare(w, p);
+            if (!(dPY <= 1e-12 && dWPY <= 1e-12)) throw new Error(`R/T mismatch for ${c.name}`);
+        }
     }
     console.log(`${c.name.padEnd(16)}  ${dW.toExponential(2).padStart(10)}   `
         + `${dPY === null ? '         n/a' : dPY.toExponential(2).padStart(12)}`);
-    rows.push({ c, stack });
+    rows.push({ c, stack, dPY, dWPY });
 }
 
 console.log('\n=== timing: one full spectrum (all lambda, s+p) ===');
@@ -109,7 +114,7 @@ console.log('case              N  nLam        js ms      wasm ms');
 console.log('-'.repeat(52));
 
 const out = [];
-for (const { c, stack } of rows) {
+for (const { c, stack, dPY, dWPY } of rows) {
     const tj = timeIt(() => specJS(c, stack));
     const tw = timeIt(() => specWasm(c, stack));
     console.log(`${c.name.padEnd(16)} ${String(c.nLayers).padStart(2)} `
@@ -119,6 +124,7 @@ for (const { c, stack } of rows) {
     out.push({
         name: c.name, nLayers: c.nLayers, nLam: c.lambdas.length,
         js_s: tj.best, wasm_spec_s: tw.best,
+        js_max_abs_error: dPY, wasm_max_abs_error: dWPY,
         js_reps: tj.reps, wasm_spec_reps: tw.reps,
     });
 }

@@ -33,7 +33,7 @@
 //!
 //! `a^2 = (|E_t|^2 + |E_n|^2 + |E_t^2 + E_n^2|) / 2`.
 //!
-//! Essential Macleod reports this as the total field. With no normal component the
+//! With no normal component the
 //! resultant is `|E_t|^2` as it stands, so linearly polarized curves are the
 //! component they are made of, to the bit.
 //!

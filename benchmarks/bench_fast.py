@@ -84,10 +84,8 @@ def run_byrnes(case, nmat, thick):
 
 import tmm_faster
 
-def run_tmm_faster(case, nmat, thick):
-    d = np.concatenate([[0.0], thick, [0.0]])
-    r = tmm_faster.calc_coherent(nmat, d, np.array([0.0]), np.array(case["lambdas"]))
-    return np.asarray(r['R_s']).ravel()
+def cpp_input(case, nmat, thick):
+    return nmat, np.r_[0.0, thick, 0.0], np.array([0.0]), np.array(case["lambdas"])
 
 
 # ── tmmcore (the wheel's C kernel, through ctypes) ───────────────────────────
@@ -136,6 +134,7 @@ def run_tmm_fast(N, T, th, wl):
 
 # ── tmmax (JAX) ──────────────────────────────────────────────────────────────
 
+import jax
 import jax.numpy as jnp
 from tmmax.tmm import tmm_coh
 
@@ -145,8 +144,8 @@ def tmmax_materials(nL):
     return ["Air"] + [TMMAX_H if i % 2 == 0 else TMMAX_L for i in range(nL)] + ["SiO2"]
 
 def run_tmmax(mats, thick_j, wl_j, ang_j):
-    tmm_coh(mats, thick_j, wl_j, ang_j, 's')
-    return tmm_coh(mats, thick_j, wl_j, ang_j, 'p')
+    both = tuple(tmm_coh(mats, thick_j, wl_j, ang_j, pol) for pol in ('s', 'p'))
+    return jax.block_until_ready(both)
 
 
 # ── Driver ───────────────────────────────────────────────────────────────────
@@ -170,15 +169,16 @@ def main():
         run_byrnes(case, nmat, thick)              # warm-up
         t_by, _ = best_of(lambda: run_byrnes(case, nmat, thick))
 
-        run_tmm_faster(case, nmat, thick)          # warm-up
-        t_cpp, _ = best_of(lambda: run_tmm_faster(case, nmat, thick))
+        inputs = cpp_input(case, nmat, thick)
+        tmm_faster.calc_coherent(*inputs)
+        t_cpp, _ = best_of(lambda: tmm_faster.calc_coherent(*inputs))
 
         stack, lam = tmmcore_stack(nmat, thick), np.array(case["lambdas"])
         run_tmmcore(stack, lam)                    # warm-up
         t_tc, _ = best_of(lambda: run_tmmcore(stack, lam))
 
         N, T, th, wl = _fast_tensors(case, nmat, thick, 1)
-        r_ft = run_tmm_fast(N, T, th, wl)
+        run_tmm_fast(N, T, th, wl)
         t_ft, _ = best_of(lambda: run_tmm_fast(N, T, th, wl))
 
         mats = tmmax_materials(nL)
@@ -195,13 +195,26 @@ def main():
                     "single": {"byrnes": t_by, "tmm_faster": t_cpp, "tmmcore": t_tc,
                                "tmm_fast": t_ft, "tmmax": t_ax}})
 
+    benchmark_batches(cases, out)
+
+    fn = f"results_fast{SUFFIX}.json"
+    versions = {"python": platform.python_version(),
+                **{name: version(name) for name in ("numpy", "tmm", "tmm-faster", "tmmcore",
+                                                    "tmm-fast", "torch", "tmmax", "jax")}}
+    with open(fn, "w") as file:
+        json.dump({"nbatch": NBATCH, "threads": THREADS or "default", "versions": versions,
+                   "torch_threads": torch.get_num_threads(), "results": out}, file, indent=1)
+    print(f"\nwrote {fn}")
+
+
+def benchmark_batches(cases, out):
     print(f"\n=== B: BATCH of {NBATCH} stacks, full grid, both pols (ms) ===")
     print(f"{'case':13s} {'N':>3s} {'nLam':>5s} {'byrnes':>9s} {'tmm_faster':>11s} "
           f"{'tmmcore':>9s} {'tmm_fast':>9s}   (per-stack ms in parens)")
     print("-" * 105)
 
-    for case in cases:
-        if not case["name"].endswith("g71"):
+    for case, rec in zip(cases, out):
+        if len(case["lambdas"]) != 71:
             continue
         nmat = index_matrix(case)
         thick = np.array(case["thick"])
@@ -215,9 +228,11 @@ def main():
             for s in range(NBATCH):
                 run_byrnes(case, nmat, thicks[s])
 
+        cpp_inputs = [cpp_input(case, nmat, row) for row in thicks]
+
         def cpp_batch():
-            for s in range(NBATCH):
-                run_tmm_faster(case, nmat, thicks[s])
+            for args in cpp_inputs:
+                tmm_faster.calc_coherent(*args)
 
         stacks, lam = [tmmcore_stack(nmat, t) for t in thicks], np.array(case["lambdas"])
 
@@ -231,6 +246,8 @@ def main():
                             np.full((NBATCH, 1), np.inf)], axis=1), dtype=torch.float64)
 
         t_by, _ = best_of(by_batch, min_reps=1, min_seconds=0.5)
+        cpp_batch()
+        tc_batch()
         t_cpp, _ = best_of(cpp_batch, min_reps=2, min_seconds=0.5)
         t_tc, _ = best_of(tc_batch, min_reps=2, min_seconds=0.5)
         run_tmm_fast(N, T, th, wl)
@@ -241,18 +258,8 @@ def main():
               f"({t_by/NBATCH*1e3:.3f} / {t_cpp/NBATCH*1e3:.3f} / {t_tc/NBATCH*1e3:.3f} "
               f"/ {t_ft/NBATCH*1e3:.3f})")
 
-        for rec in out:
-            if rec["name"] == case["name"]:
-                rec["batch"] = {"n": NBATCH, "byrnes": t_by, "tmm_faster": t_cpp,
-                                "tmmcore": t_tc, "tmm_fast": t_ft}
-
-    fn = f"results_fast{SUFFIX}.json"
-    versions = {"python": platform.python_version(),
-                **{name: version(name) for name in ("numpy", "tmm", "tmm-faster", "tmmcore",
-                                                    "tmm-fast", "torch", "tmmax", "jax")}}
-    json.dump({"nbatch": NBATCH, "threads": THREADS or "default", "versions": versions,
-               "results": out}, open(fn, "w"))
-    print(f"\nwrote {fn}")
+        rec["batch"] = {"n": NBATCH, "byrnes": t_by, "tmm_faster": t_cpp,
+                        "tmmcore": t_tc, "tmm_fast": t_ft}
 
 
 if __name__ == "__main__":

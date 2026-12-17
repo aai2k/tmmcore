@@ -1,30 +1,135 @@
 # Comparison with other packages
 
-This page sets tmmcore 0.5.0 beside four Python packages that do the same calculation: Byrnes' `tmm` 0.2.0, `tmm_faster` 0.1.3, `tmm_fast` 0.2.1 on PyTorch 2.13.0 (CPU build) and `tmmax` 1.1.4 on JAX 0.11.0, under Python 3.14.6 with NumPy 2.5.1. tmmcore runs under Node 24.18.0 and, from its PyPI wheel, under the same Python; the wheel's library was built with MSVC 14.51. Everything was measured on 6 November 2026 on an AMD Ryzen 7 260 (8 cores, 16 threads) under Windows 11, plugged in, on the Performance power plan. The harness is in `benchmarks/`, and [its README](https://github.com/aai2k/tmmcore/blob/main/benchmarks/README.md#timing-tier) gives the commands that rerun every table on this page.
+How long does it take to calculate a spectrum in each language? The tables below give wall time in **milliseconds** for the same wavelength band in s and p. Lower is faster. All measurements are on CPU.
 
-## What each package does
+We measured the **17 December 2026 source build** of tmmcore on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). The Python wheel, C library, Rust crate and WebAssembly module were built from this checkout. See [how to reproduce the measurements](#how-the-timing-was-done).
 
-| Package | Language | One call covers | Derivatives | Incoherent layers | GPU |
-|---|---|---|---|---|---|
-| [`tmm`](https://github.com/sbyrnes321/tmm) (Byrnes) | Python and NumPy | one wavelength, one angle, one polarization | none | yes | no |
-| [`tmm_faster`](https://github.com/clembron/tmm_faster) | C++, called from Python | one stack over many wavelengths and angles, s and p | none | yes | no |
-| [`tmm_fast`](https://github.com/MLResearchAtOSRAM/tmm_fast) | PyTorch | many stacks over many wavelengths and angles, one polarization | automatic, through PyTorch | no | yes |
-| [`tmmax`](https://github.com/bahremsd/tmmax) | JAX | one stack over many wavelengths and angles, one polarization | automatic, through JAX | yes | yes |
-| **tmmcore** | JavaScript, WebAssembly and C, and Python on the same C | one stack over a wavelength grid; R and T in s and p together | analytic: [in the thicknesses](api.md#thickness-derivatives) to second order, the [needle scan](api.md#needle-scan), and [GD, GDD and TOD](api.md#phase-gd-gdd-and-tod) with their thickness derivatives | no | no |
+## Speed on one stack
 
-Byrnes' `tmm` also gives ellipsometric $\Psi$ and $\Delta$, the absorption in each layer and the field at any depth. `tmmax` ships a 35-material database, so it computes without being given $n$ and $k$. tmmcore gives the [monitoring curve](api.md#monitoring-and-deposition) of a coating as it is deposited, and its [examples](examples.md) build an incoherent back side and ellipsometric $\Psi$ and $\Delta$ on its calls.
+Each row covers 400 to 1100 nm at normal incidence. The 71-point grid steps by 10 nm and the 701-point grid by 1 nm. The four designs are a four-layer antireflection coating, a 21-layer mirror, seven layers including silver, and a 40-layer stack.
+
+### tmmcore by language
+
+One call per spectrum, one thread per call. At normal incidence the two polarizations have the same admittance. The kernel can reuse their common result. At an angle, both polarizations require separate work.
+
+<!-- core-single -->
+
+| Layers × points | JavaScript | WASM | Python | Rust | C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 71 | 0.357 | 0.028 | 0.059 | 0.010 | 0.020 |
+| 21 × 71 | 2.288 | 0.119 | 0.153 | 0.038 | 0.089 |
+| 7 (Ag) × 71 | 0.582 | 0.044 | 0.074 | 0.015 | 0.032 |
+| 40 × 71 | 4.678 | 0.210 | 0.261 | 0.068 | 0.167 |
+| 4 × 701 | 5.646 | 0.241 | 0.268 | 0.145 | 0.198 |
+| 21 × 701 | 26.58 | 1.180 | 1.044 | 0.347 | 1.277 |
+| 7 (Ag) × 701 | 9.470 | 0.409 | 0.391 | 0.130 | 0.315 |
+| 40 × 701 | 50.91 | 3.068 | 1.913 | 0.679 | 2.058 |
+
+<!-- /core-single -->
+
+### Python packages
+
+In the two columns with paired timings, read **one thread / default threads**. tmmcore and Byrnes’ `tmm` use one thread per call. `tmmax` uses JAX defaults and its own material data.
+
+<!-- python-single -->
+
+| Layers × points | tmmcore | tmm_faster | tmm_fast | Byrnes | tmmax |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 71 | 0.059 | 0.081 / 0.018 | 5.530 / 5.629 | 8.203 | 8.513 |
+| 21 × 71 | 0.153 | 0.341 / 0.047 | 6.641 / 6.650 | 26.30 | 9.205 |
+| 7 (Ag) × 71 | 0.074 | 0.127 / 0.026 | 5.756 / 5.842 | 18.48 | 9.123 |
+| 40 × 71 | 0.261 | 0.633 / 0.122 | 7.824 / 8.253 | 76.12 | 10.78 |
+| 4 × 701 | 0.268 | 0.772 / 0.127 | 22.90 / 23.19 | 136.7 | 10.33 |
+| 21 × 701 | 1.044 | 3.464 / 0.385 | 32.30 / 30.28 | 438.9 | 19.40 |
+| 7 (Ag) × 701 | 0.391 | 1.230 / 0.214 | 24.10 / 27.66 | 192.6 | 12.04 |
+| 40 × 701 | 1.913 | 6.335 / 0.651 | 35.48 / 33.40 | 769.1 | 25.37 |
+
+<!-- /python-single -->
+
+## Speed on 128 stacks
+
+Each batch uses the same 128 sets of thicknesses in every language, with a 10% standard deviation around the nominal thicknesses. The times cover the entire batch on the 71-point grid.
+
+### tmmcore by language
+
+<!-- core-batch -->
+
+| Layers × points | JavaScript | WASM | Python | Rust | C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 71 | 49.79 | 3.984 | 8.102 | 1.283 | 2.620 |
+| 21 × 71 | 231.2 | 17.48 | 22.36 | 5.040 | 12.86 |
+| 7 (Ag) × 71 | 82.04 | 10.66 | 10.52 | 2.401 | 6.584 |
+| 40 × 71 | 636.4 | 52.59 | 37.72 | 14.88 | 39.66 |
+
+<!-- /core-batch -->
+
+### Python packages
+
+`tmm_fast` takes all 128 stacks together, once per polarization. The other drivers loop over the stacks. Paired timings again show **one thread / default threads**. The batch test excludes `tmmax`.
+
+<!-- python-batch -->
+
+| Layers × points | tmmcore | tmm_faster | tmm_fast | Byrnes |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 71 | 8.102 | 10.79 / 2.578 | 28.47 / 17.22 | 1079.6 |
+| 21 × 71 | 22.36 | 47.14 / 7.645 | 103.9 / 44.59 | 3446.2 |
+| 7 (Ag) × 71 | 10.52 | 17.05 / 3.362 | 41.49 / 20.89 | 1540.5 |
+| 40 × 71 | 37.72 | 84.91 / 18.18 | 193.3 / 128.2 | 6145.4 |
+
+<!-- /python-batch -->
+
+## Python workers
+
+Start with one `rta_spectrum` call per stack. For short spectra, a plain loop can finish before a pool has dispatched the same work. For longer spectra, threads can overlap the C calls. Processes can also run the Python work in parallel, but copying large arrays between processes costs time.
+
+At normal incidence we compared **warm pools** with a serial loop on 128 independent stacks. Each layer supplied separate NumPy arrays for `n` and `k`, the `separate` mode in `bench_python_workers.py`. The `process` runs use the same inputs. Each cell shows the median speedup in three paired trials on the same input. A value below 1 means the serial loop finished sooner. Threads take one task per stack. Processes receive one chunk per worker and keep the input arrays locally.
+
+| Layers × points | 2 threads | 3 threads | 8 threads | 8 processes |
+|---|---:|---:|---:|---:|
+| 4 × 71 | 0.69× | 0.67× | 0.69× | 2.65× |
+| 21 × 701 | 1.78× | 2.46× | 3.60× | 4.94× |
+
+Repeating the run gave 3.01× for eight threads on the longer spectra. The process result varied more. The serial loop took 135 ms in one run and 280 ms in the other, while the eight-process times were 27 and 32 ms. Use the timings as a guide for choosing what to measure on your machine.
+
+### Preparing the layer table
+
+We also timed two ways of preparing sampled `n` and `k` arrays with the **same local C library**. The first converts each layer separately. The current source converts the layer table as a whole. Each time below is the median of three runs of 128 stacks at 30° on the machine above.
+
+| Layers × wavelengths | Serial, per layer | Serial, whole table | 8 threads, per layer | 8 threads, whole table |
+|---|---:|---:|---:|---:|
+| 4 × 71 | 12.44 ms | 10.77 ms | 13.58 ms | 12.51 ms |
+| 21 × 701 | 271.01 ms | 259.56 ms | 91.82 ms | 50.85 ms |
+
+Eight threads gave a 5.1× speedup over the new serial loop for the longer spectra. The short spectra still finished fastest in a serial loop.
+
+To repeat the experiment, install the wheel from this checkout and run `python benchmarks/bench_python_workers.py --compare-layers`. Without the option, the script checks the spectra against a serial loop, then times warm thread and process pools. Each timed task returns one number. Measure with your own output sizes before choosing a pool.
 
 ## Accuracy
 
-Byrnes' outputs are committed, so checking tmmcore against them needs only Node:
+### tmmcore by language
 
-```bash
-npm run compare
-```
+These are the largest absolute differences in R and T across each normal-incidence spectrum, compared with Byrnes’ `tmm` 0.2.0. The Python and C calls use the same compiled library and returned identical values in all six output arrays.
 
-Largest absolute difference in $R$ and $T$, in s and p, from Byrnes' `tmm` over the whole grid:
+<!-- accuracy -->
 
-| Case | Angle | `tmm_faster` | tmmcore |
+| Layers × points | JavaScript | WASM | Python and C | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 71 | 2.1e-15 | 2.1e-15 | 2.1e-15 | 2.1e-15 |
+| 21 × 71 | 1.2e-14 | 1.2e-14 | 1.2e-14 | 1.2e-14 |
+| 7 (Ag) × 71 | 1.4e-15 | 1.6e-15 | 1.6e-15 | 1.6e-15 |
+| 40 × 71 | 1.7e-14 | 1.7e-14 | 1.7e-14 | 1.7e-14 |
+| 4 × 701 | 2.6e-15 | 2.6e-15 | 2.6e-15 | 2.6e-15 |
+| 21 × 701 | 2.4e-14 | 2.4e-14 | 2.4e-14 | 2.4e-14 |
+| 7 (Ag) × 701 | 3.1e-15 | 3.1e-15 | 2.8e-15 | 2.8e-15 |
+| 40 × 701 | 8.6e-14 | 8.6e-14 | 8.6e-14 | 8.6e-14 |
+
+<!-- /accuracy -->
+
+### Oblique incidence and other packages
+
+The following check uses the same reference spectra at 0°, 30° and 60°. The final column is the larger of the JavaScript and WebAssembly errors. Run `npm run compare` at the repository root, then `python compare_tmm_faster.py` in `benchmarks/`. The [accuracy checks](validation.md#against-byrnes-tmm) also cover amplitudes and [incoherent layers](validation.md#coated-plates-and-multiple-thick-layers).
+
+| Case | Angle | `tmm_faster` | JS and WASM |
 |---|--:|--:|--:|
 | 4-layer, 71 pts | 0° | 2.2e-15 | 2.1e-15 |
 | 21-layer, 71 pts | 0° | 1.1e-14 | 1.2e-14 |
@@ -43,66 +148,27 @@ Largest absolute difference in $R$ and $T$, in s and p, from Byrnes' `tmm` over 
 | 7-layer with Ag, 71 pts | 60° | 3.1e-15 | 2.6e-15 |
 | 40-layer, 71 pts | 60° | 1.0e-13 | 8.1e-14 |
 
-The tmmcore column is the larger of the JavaScript and WebAssembly figures of `npm run compare`, whose whole output is on the [Validation](validation.md#against-byrnes-tmm) page. The `tmm_faster` column comes from `compare_tmm_faster.py`, which runs `tmm_faster` on the same inputs and checks it against the same committed Byrnes outputs. Both agree with Byrnes to float64 round-off. `tmm_fast` and `tmmax` are timed only; the harness does not compare their output with Byrnes. The Python and C speed figures below time the library in tmmcore's wheel, a native build of the same C, which the package's own tests compare with the WebAssembly kernel; the C timing driver checks that its calls return the wheel's outputs to the bit.
+All cases start in air. For a wave entering from an [absorbing medium](validation.md#an-absorbing-incident-medium), tmmcore uses the real transverse wavevector. Byrnes’ implementation requires a real value of $n_0 \sin\theta_0$. The timing results for `tmm_fast` and `tmmax` carry no accuracy claim.
 
-Every case is lit from air. An absorbing incident medium has no cross-library reference here: Byrnes' `tmm` asserts that $n_0 \sin\theta_0$ is real and refuses a complex $n_0$ at a real angle. tmmcore evaluates that case from the real invariant $\mathrm{Re}(n_0)\sin\theta_0$ and checks it against an exact energy identity instead; see [Validation](validation.md#an-absorbing-incident-medium).
+## What each package does
 
-## Speed on one stack
+| Package | Language | One call covers | Derivatives | Incoherent layers | GPU |
+|---|---|---|---|---|---|
+| [`tmm`](https://github.com/sbyrnes321/tmm) (Byrnes) | Python and NumPy | one wavelength, one angle, one polarization | none | yes | no |
+| [`tmm_faster`](https://github.com/clembron/tmm_faster) | C++, called from Python | one stack over many wavelengths and angles, s and p | none | yes | no |
+| [`tmm_fast`](https://github.com/MLResearchAtOSRAM/tmm_fast) | PyTorch | many stacks over many wavelengths and angles, one polarization | automatic, through PyTorch | no | yes |
+| [`tmmax`](https://github.com/bahremsd/tmmax) | JAX | one stack over many wavelengths and angles, one polarization | automatic, through JAX | yes | yes |
+| **tmmcore** | JavaScript, WebAssembly, Python, Rust and C | one stack over a wavelength grid, both polarizations or [one](api.md#rtaspectrumpolarized) | analytic: [in the thicknesses](api.md#thickness-derivatives) to second order, the [needle scan](api.md#needle-scan), and [GD, GDD and TOD](api.md#phase-gd-gdd-and-tod) with their thickness derivatives | [yes, for R, T and A](api.md#incoherent-layers) | no |
 
-One spectrum, every wavelength of the grid in both polarizations, at normal incidence, in milliseconds. Every package but `tmmax` runs on one thread; the harness does not set JAX's threads. Lower is better.
-
-| Case | byrnes | tmm_fast | tmmax | tmm_faster | tmmcore Python | tmmcore JS | tmmcore WASM | **tmmcore C** |
-|---|--:|--:|--:|--:|--:|--:|--:|--:|
-| 4-layer, 71 pts | 8.126 | 5.479 | 8.095 | 0.083 | 0.087 | 0.734 | 0.044 | **0.035** |
-| 21-layer, 71 pts | 26.12 | 6.582 | 8.019 | 0.346 | 0.309 | 3.204 | 0.186 | **0.168** |
-| 7-layer with Ag, 71 pts | 11.37 | 5.768 | 7.906 | 0.130 | 0.126 | 1.170 | 0.071 | **0.058** |
-| 40-layer, 71 pts | 46.13 | 7.528 | 8.120 | 0.636 | 0.561 | 5.998 | 0.347 | **0.318** |
-| 4-layer, 701 pts | 82.01 | 22.03 | 8.338 | 0.784 | 0.419 | 7.721 | 0.395 | **0.350** |
-| 21-layer, 701 pts | 260.0 | 26.89 | 16.66 | 3.388 | 1.935 | 33.47 | 1.851 | **1.722** |
-| 7-layer with Ag, 701 pts | 113.9 | 22.62 | 9.927 | 1.230 | 0.676 | 12.07 | 0.679 | **0.579** |
-| 40-layer, 701 pts | 456.9 | 34.84 | 23.10 | 6.356 | 3.644 | 62.55 | 3.445 | **3.201** |
-
-`tmmax` takes its own material data rather than the shared $n$ and $k$, so its column times stacks of the same size, not the same coatings; see [How the timing was done](#how-the-timing-was-done).
-
-!!! warning "Threading"
-
-    `tmm_faster` and `tmm_fast` are multithreaded by default, and the table above pins them to one thread. With its default threads `tmm_faster` keeps about 15 of the 16 hardware threads busy, as `probe_threads.py` measures, and it is faster than tmmcore in every case. `tmm_fast` gains little from its threads on one stack.
-
-    | Case | `tmm_faster`, default threads | `tmm_fast`, default threads | tmmcore C, one thread |
-    |---|--:|--:|--:|
-    | 4-layer, 71 pts | 0.023 | 5.477 | 0.035 |
-    | 21-layer, 71 pts | 0.052 | 6.509 | 0.168 |
-    | 7-layer with Ag, 71 pts | 0.028 | 5.772 | 0.058 |
-    | 40-layer, 71 pts | 0.083 | 7.760 | 0.318 |
-    | 4-layer, 701 pts | 0.139 | 24.52 | 0.350 |
-    | 21-layer, 701 pts | 0.386 | 25.10 | 1.722 |
-    | 7-layer with Ag, 701 pts | 0.182 | 22.92 | 0.579 |
-    | 40-layer, 701 pts | 0.660 | 29.31 | 3.201 |
-
-    tmmcore's calls are single-threaded and leave threads to the caller, which can run one instance per worker.
-
-## Speed on 128 stacks
-
-The 71-point cases again, now as 128 stacks each, every stack's thicknesses scattered at random with a 10% standard deviation: the whole batch, every wavelength in both polarizations, in milliseconds. `tmm_fast` takes the 128 stacks in one call. Byrnes' `tmm`, `tmm_faster` and tmmcore take one stack per call, and the harness loops over the stacks. `tmmax` is not timed on this workload. Every package runs on one thread, except in the last two columns, which give `tmm_faster` and `tmm_fast` their default threads.
-
-| Case | byrnes | tmm_faster | tmm_fast | tmmcore Python | tmmcore JS | tmmcore WASM | **tmmcore C** | tmm_faster, default threads | tmm_fast, default threads |
-|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| 4-layer, 71 pts | 1083.2 | 11.17 | 28.35 | 11.98 | 104.4 | 6.054 | **4.692** | 3.078 | 17.54 |
-| 21-layer, 71 pts | 3387.9 | 45.93 | 95.88 | 43.47 | 438.4 | 28.25 | **23.66** | 7.275 | 45.77 |
-| 7-layer with Ag, 71 pts | 1499.5 | 17.15 | 38.26 | 17.26 | 155.8 | 10.43 | **7.942** | 3.794 | 20.16 |
-| 40-layer, 71 pts | 6013.2 | 84.40 | 186.9 | 78.84 | 798.2 | 52.51 | **44.56** | 13.21 | 87.21 |
-
-On a GPU with a large enough batch, `tmm_fast` and `tmmax` may pull ahead; **that case was not measured**.
+Byrnes' `tmm` also gives ellipsometric $\Psi$ and $\Delta$, the absorption in each layer and the field at any depth. `tmmax` ships a 35-material database, so it computes without being given $n$ and $k$. tmmcore gives the [monitoring curve](api.md#monitoring-and-deposition) of a coating as it is deposited, and the [examples](examples.md) show a coated plate and ellipsometry.
 
 ## How the timing was done
 
-- Every package but `tmmax` reads one precomputed file per case: the wavelength grid, the complex index of every layer at every wavelength, and the thicknesses. Dispersion and material lookup sit outside the timed region, so only the transfer-matrix calculation is timed.
-- `tmmax` takes material names and its own data rather than $n$ and $k$. The harness gives it TiO2 and SiO2 in turn, at each case's layer count, thicknesses and grid, so its 7-layer row has no silver, and its timing includes an interpolation of its data that the others do not do. It runs on JAX, which computes in single precision unless `jax_enable_x64` is set; the harness does not set it.
-- A package that takes one polarization per call is called once for each.
-- tmmcore is timed through `rtaSpectrum` on the JavaScript module and on a WebAssembly instance, through `rta_spectrum` from its Python wheel, and through `tmm_rta_spectrum` called from C, each with the stack built before timing, as the other drivers build their inputs. The Python and C columns run the same library, the one in the wheel. The C column calls it from a C program with no Python in the process, so the gap between the two is what the Python layer costs per call.
-- Each figure is the fastest of repeated timings, with a floor on their number and on the time spent. Byrnes' batches outlast the time floor and are timed once each.
-- `TMMBENCH_THREADS=1` pins `tmm_faster` and `tmm_fast` to one thread. The default-thread figures come from the same script run without the pin.
-- In the batch, the Python and C drivers time the same stacks. The JavaScript driver scatters the thicknesses with its own seeded generator, so its stacks have the same spread but are not the same stacks.
-- Byrnes' `coh_tmm` also returns `vw_list`, `kz_list`, `r`, `t` and `power_entering`, more than $R$ and $T$, and its API has no cheaper call.
-- `overhead_py.py` puts the Python driver loop under 1% of Byrnes' time, so the Byrnes figures time the library rather than the harness.
-- Timings move by tens of percent between sessions, so every timing on this page comes from one session on an otherwise idle machine. The whole set was run twice back to back, and the tables give the second run. Between the runs, the figures on one thread moved by 5% at most, except the JavaScript batch, by up to 14%; `tmmax` and the default-thread figures moved by up to 11%.
+- **Builds.** Node 24.18.0, Rust 1.100.0 in release mode, Emscripten 5.0.7, CPython 3.14.6 with NumPy 2.5.1, and MSVC 14.51 for the library shared by Python and C. All tmmcore columns use the local source.
+- **Other packages.** Byrnes’ `tmm` 0.2.0, `tmm_faster` 0.1.3, `tmm_fast` 0.2.1 with PyTorch 2.13.0 CPU and `tmmax` 1.1.4 with JAX 0.11.0.
+- **Inputs.** Each driver reads the same precomputed wavelength and index arrays. `tmmax` takes material names, so we use alternating TiO₂ and SiO₂ at the matching layer counts, thicknesses and wavelengths. This includes interpolation, and its seven-layer case contains no silver. JAX uses its default precision. The driver waits for both polarizations to finish.
+- **Calls.** JavaScript and WebAssembly run `rtaSpectrum`, Python and Rust run `rta_spectrum`, and C runs `tmm_rta_spectrum` with preallocated output buffers. Input objects are built before timing. Each public call includes its normal input conversion and output handling. Byrnes’ `coh_tmm` also returns amplitudes and fields.
+- **Threads.** `TMMBENCH_THREADS=1` limits `tmm_faster` and PyTorch to one thread. With default settings PyTorch reported eight threads. On the 40-layer, 701-point case, `tmm_faster` used 13.2 seconds of CPU time per second of wall time. This ratio estimates concurrent work.
+- **Timing.** We ran the drivers in sequence and kept the fastest elapsed time after warm-up. Each single-stack case runs at least three times and for at least one second. Each batch runs at least twice and for at least half a second, except the slower Byrnes batches, timed once. The worker experiment uses medians as described above. System load affects the absolute times.
+
+The [benchmark instructions](https://github.com/aai2k/tmmcore/blob/main/benchmarks/README.md#timing-tier) give the commands and the [benchmark directory](https://github.com/aai2k/tmmcore/tree/main/benchmarks) contains the raw measurements.

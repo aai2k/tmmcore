@@ -1,4 +1,8 @@
-# Getting started
+---
+title: JavaScript and WebAssembly guide
+---
+
+# JavaScript and WebAssembly
 
 ## Install
 
@@ -6,9 +10,9 @@
 npm install tmmcore
 ```
 
-The WebAssembly binary ships prebuilt, so nothing is compiled at install time. For Python, `pip install tmmcore`; see [Python](python.md).
+The module works on import in Node and in a browser bundle. The optional [WebAssembly kernel](#turning-on-webassembly) ships prebuilt.
 
-For Rust, `cargo add tmmcore`. See [Rust](rust.md) for a complete program.
+For code using the 0.4 names, see the [0.6 migration table](api.md#the-names-of-04). The four [coefficient helpers](api.md#coefficient-jets) remain available.
 
 ## Conventions
 
@@ -67,6 +71,21 @@ const layers = [{ n: wavelengths.map(nSiO2), d: 94.2 }];
 const { R } = rtaSpectrum({ incident: 1, substrate: 1.52, layers }, wavelengths);
 ```
 
+## A thick glass plate
+
+A measurement that includes the back face needs an exit medium behind the glass. Use the glass as a layer, with `d` still in nm. Mark it incoherent if the measurement averages out its interference fringes.
+
+```js
+const plate = {
+    incident: 1,
+    substrate: 1,
+    layers: [...stack.layers, { n: 1.52, d: 1e6, incoherent: true }],
+};
+const spectrum = rtaSpectrum(plate, wavelengths, { angle: 45 });
+```
+
+The [coated plate example](examples.md#a-coated-plate-with-a-bare-back-face) compares the front coating alone with the whole part. For a separate mask, use [`rtaMixed` or `rtaSpectrumMixed`](api.md#incoherent-layers).
+
 ## Polarization
 
 `pol` is `'s'`, `'p'`, or `'avg'`, the mean of the two, which is natural light. The R/T, derivative and needle calls take `'avg'` when it is left out:
@@ -76,7 +95,7 @@ rta(stack, 550, { angle: 45 }).R;              // natural light
 rta(stack, 550, { angle: 45, pol: 's' }).R;
 ```
 
-`rtaSpectrum` returns `Rs` and `Rp` beside `R`, so one call gives all three.
+`rtaSpectrum` returns `Rs` and `Rp` beside `R`, so one call gives all three. If you need only one polarization of a coherent stack, use [`rtaSpectrumPolarized`](api.md#rtaspectrumpolarized) with `pol` set to `'s'` or `'p'`.
 
 The phase calls take `'s'` or `'p'`. At normal incidence, where the two are the same, `pol` may be left out.
 
@@ -120,5 +139,4 @@ On the instance, a `Spectrum` call crosses from JavaScript into WebAssembly per 
 
 - [API reference](api.md), every call and what it returns
 - [Examples](examples.md), runnable scripts from a single layer to a needle scan
-- [Python](python.md), the same calls from Python
-- [Validation](validation.md), how to rerun the accuracy checks
+- [Accuracy checks](validation.md)

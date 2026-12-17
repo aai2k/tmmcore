@@ -16,6 +16,7 @@ timed code is the wheel's.
 import json
 import os
 import platform
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,13 @@ def main():
     with open(os.path.join(HERE, "cases.json")) as file:
         cases = [c for c in json.load(file)["cases"] if c["theta_deg"] == 0]
 
+    # Let the Node benchmark use exactly the same thicknesses as Python, C and Rust.
+    batches = {c["name"]: batch_thicknesses(np.array(c["thick"])).tolist()
+               for c in cases if c["name"].endswith("g71")}
+    target = Path(HERE) / "build" / "batches.json"
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(json.dumps(batches), encoding="utf-8")
+
     with tempfile.TemporaryDirectory() as work:
         program = os.path.join(work, "bench_c.exe" if sys.platform == "win32" else "bench_c")
         build = [os.environ.get("CC", "gcc"), "-O2", "-o", program, os.path.join(HERE, "bench_c.c")]
@@ -73,6 +81,7 @@ def main():
     print(f"tmmcore {version('tmmcore')}, its library called from C (ms)\n")
     print(f"{'case':13s} {'N':>3s} {'nLam':>5s} {'one stack':>10s} {f'{NBATCH} stacks':>12s}")
     print("-" * 47)
+    reference = json.loads((Path(HERE) / "reference_byrnes.json").read_text(encoding="utf-8"))["cases"]
     out, at = [], 0
     for case, line in zip(cases, run.stdout.splitlines(), strict=True):
         n_lam = len(case["lambdas"])
@@ -86,6 +95,11 @@ def main():
 
         t_one, t_batch = map(float, line.split())
         rec = {"name": case["name"], "nLayers": case["nLayers"], "nLam": n_lam, "single_s": t_one}
+        expected = reference[case["name"]]
+        errors = [np.max(np.abs(theirs[key] - expected[key])) for key in ("Rs", "Ts", "Rp", "Tp")]
+        if not np.all(np.asarray(errors) <= 1e-12):
+            raise SystemExit(f"{case['name']}: C and Python differ from the reference")
+        rec["max_abs_error"] = float(max(errors))
         if t_batch:
             rec["batch_s"] = t_batch
         out.append(rec)

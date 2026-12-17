@@ -1,4 +1,8 @@
-# Examples
+---
+title: JavaScript examples
+---
+
+# JavaScript examples
 
 Each script runs from a clone, and each figure on this page was written by its script. The documentation build reruns every script and fails if a figure changes.
 
@@ -70,17 +74,19 @@ The indices are Cauchy formulas, not measured data. tmmcore takes whatever index
 
 `examples/03-coated-plate.mjs`
 
-Put the antireflection coating from the example above on one face of a glass plate, leave the other face bare, and a spectrophotometer reads far more than the coating's own curve. The back face reflects too, and the trip to it and back is far longer than the coherence length of the measuring beam, so the two faces add in irradiance, not in amplitude. Each face is computed on its own and the beams bouncing between them are summed (Macleod, *Thin-Film Optical Filters* 5th ed., §2.14):
+A spectrophotometer collects the reflection from the bare back face as well as the coated front. In this example the instrument averages out the glass fringes. Include the 1 mm glass layer in the stack and set the exit medium to air.
 
-$$R = R_a^+ + \frac{T_a^2\,R_b^+}{1 - R_a^-\,R_b^+}$$
+```js
+const plate = { n: lambdas.map(glass), d: 1e6, incoherent: true };
+const coated = rtaSpectrum({ incident: 1, substrate: 1, layers: [...layers, plate] }, lambdas).R;
+```
 
-$a$ is the coated front face, $b$ the bare back face, $+$ light going into the plate and $-$ light coming back out. $R_a^-$ is the coating seen from inside the glass: the same layers in reverse order, with the glass as the incident medium and air as the substrate. The sum has no loss in the glass, so the plate's internal transmittance is 1, as it is for glass with $k = 0$.
+Here `layers` is the front coating from example 02. The [mixed stack calculation](api.md#incoherent-layers) includes each subsequent return from the back face.
 
 ![Coated plate with a bare back face](img/coated-plate.svg)
 
 ```
 coating of example 02 on the front of a thick plate, back face bare, normal incidence
-coating from the glass side against the air side: largest |Ra- - Ra+| = 2.6e-17
 
 R, %       coating alone    coated plate  uncoated plate
   400 nm           1.348           5.624           8.414
@@ -92,13 +98,13 @@ R, %       coating alone    coated plate  uncoated plate
 uncoated plate against the closed form 2 R0 / (1 + R0)
                  incoherent sum            closed form  difference
   400 nm   0.084139211213960508   0.084139211213960508      0.0e+0
-  550 nm   0.081176258604636536   0.081176258604636481     5.6e-17
-  700 nm   0.079908659246811287   0.079908659246811245     4.2e-17
+  550 nm   0.081176258604636523   0.081176258604636481     4.2e-17
+  700 nm   0.079908659246811259   0.079908659246811245     1.4e-17
 ```
 
-Read the coated plate as the coating alone plus one bare face. $T_a$ is close to one and $R_a^- R_b^+$ close to zero, so the sum is nearly $R_a^+ + R_b^+$: the back face puts its whole reflectance on top of the coating's, and the coated plate cannot read below the bare face alone. To see the coating's own curve, the back face has to stop reflecting into the instrument.
+Near 510 nm almost all the light passes through the front coating. Most of the measured reflection comes from the bare back face. To measure the coating alone, keep that reflection out of the detector.
 
-The coating reflects the same from the glass side as from the air side, which Macleod states for layers without loss; the first line shows it to rounding. With both faces bare, the sum reduces to $R = 2R_0/(1 + R_0)$, with $R_0 = \left((1 - n_s)/(1 + n_s)\right)^2$ the reflectance of one face (Eq. 2.53), and the second table checks it at three wavelengths.
+With both faces bare, the sum reduces to $R = 2R_0/(1 + R_0)$, with $R_0 = \left((1 - n_s)/(1 + n_s)\right)^2$ the reflectance of one face (Eq. 2.53), and the second table checks it at three wavelengths.
 
 ---
 
@@ -455,5 +461,5 @@ Toward the red end GDD is negative. The layer thicknesses ramp along the stack, 
 ## Where to go next
 
 - [API reference](api.md): every call and what it returns
-- [Validation](validation.md): how to reproduce the accuracy figures
+- [Accuracy checks](validation.md): how to reproduce the accuracy figures
 - [TFStudio](https://github.com/aai2k/TFStudio): a coating design application built on tmmcore

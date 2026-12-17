@@ -105,9 +105,8 @@ function rescaleMatrix(M) {
 // Every wave in the stack shares one transverse wavevector, n0 sinθ0 with n0
 // the REAL part of the incident index. Macleod writes Snell's law and the
 // tilted admittances for a transparent incident medium, so n0 sinθ0 is real
-// (5th ed., Eq. 2.85 and Eqs. 10.5-10.7). Essential Macleod takes the angles
-// of an absorbing incident medium from the real part of its index too. An
-// absorbing incident medium then carries an inhomogeneous wave whose amplitude
+// (5th ed., Eq. 2.85 and Eqs. 10.5-10.7). An absorbing incident medium
+// then carries an inhomogeneous wave whose amplitude
 // falls along the normal only, and each medium's cosθ follows from that one
 // real invariant. Putting the complex index into the invariant would make the
 // amplitude vary along the interface, so energy would flow sideways inside
@@ -160,9 +159,7 @@ function snellCosTheta(n0, sinTheta0, nj, cosTheta0) {
 // problem as the rest of the stack. R + T then departs from 1 for lossless
 // layers only by the interference of the incident and reflected waves in the
 // absorbing medium, the term Macleod's Eq. 2.83 carries, which is second order
-// in k0 for a bare interface. Essential Macleod reports R and T at the real
-// part of this admittance, which leaves that term out; tests/macleod.mjs
-// derives its values from this r through the coating's surface admittance.
+// in k0 for a bare interface.
 function incidentCosTheta(n0, sinTheta0, cosTheta0) {
     if (n0[1] !== 0) return snellCosTheta(n0, sinTheta0, n0, cosTheta0);
     return cosTheta0

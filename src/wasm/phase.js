@@ -1,14 +1,12 @@
 /**
- * phase.js : phase, GD, GDD and TOD, and their thickness derivatives, on a
- * WebAssembly instance, at one wavelength and over a wavelength grid, with
- * the methods of 0.4 that run them.
+ * phase.js : coefficient jets and their thickness derivatives at one
+ * wavelength. Phase, GD, GDD, TOD and their derivatives are also available
+ * over a wavelength grid.
  */
 
-import { checkLayerKeys } from '../js/stack.js';
 import { omegaFromLambdaNm } from '../js/phase.js';
-import { warnOnce } from '../js/deprecated.js';
 import { onGrid, named, JETS } from './memory.js';
-import { writeJet } from './jet.js';
+import { readJet, writeJet } from './jet.js';
 
 const PHASE_KEYS = ['phaseRad', 'gd', 'gdd', 'tod', 'magnitudeSquared'];
 const PHASE_DERIVATIVES = ['dPhaseDeg', 'dGd', 'dGdd', 'dTod', 'dLogMagnitudeSquared'];
@@ -29,151 +27,110 @@ function readPhase(buf, offset) {
     };
 }
 
+// The single-wavelength phase and coefficient exports take identical inputs.
+// Arena in doubles: layer jets[8N], d[N], n0[8], ns[8], sine[8], values,
+// then the optional thickness derivatives. Read a fresh view after the call
+// because the export's own allocations can grow memory.
+function runPoint(wasm, kernel, args, valueCount, derivativeWidth = 0) {
+    const [lambda, theta, pol, { n0Jet, nsJet, layers }, sine] = args;
+    const N = layers.length;
+    const thick = 8 * N, n0 = thick + N, ns = n0 + 8, sin = ns + 8, values = sin + 8;
+    const outputCount = valueCount + derivativeWidth * Math.max(1, N);
+    const ptr = wasm._scratch(values + outputCount);
+    const input = wasm._view(ptr, values);
+    for (let i = 0; i < N; i++) {
+        writeJet(input, 8 * i, layers[i].nJet);
+        input[thick + i] = layers[i].d;
+    }
+    writeJet(input, n0, n0Jet);
+    writeJet(input, ns, nsJet);
+    if (sine) writeJet(input, sin, sine);
+    const address = offset => ptr + offset * 8;
+    const outputs = [address(values)];
+    if (derivativeWidth) outputs.push(address(values + valueCount));
+    kernel(lambda, theta, pol, address(n0), address(ns), ptr, address(thick), N,
+        omegaFromLambdaNm(lambda), sine ? address(sin) : 0, ...outputs);
+    return { out: wasm._view(outputs[0], outputCount), N };
+}
+
+// The two coefficient jets, the log scale of t and the two boundary
+// admittance jets occupy 33 doubles. The derivative jets follow in two
+// blocks, all layers for r first and then all layers for t.
+function readCoefficients(out, count) {
+    const result = {
+        reflection: readJet(out, 0),
+        transmission: readJet(out, 8),
+        transmissionLogScale: out[16],
+    };
+    if (count !== undefined) {
+        const jets = offset => Array.from({ length: count }, (_, i) => readJet(out, offset + 8 * i));
+        result.reflectionThickness = jets(33);
+        result.transmissionThickness = jets(33 + 8 * count);
+    }
+    result.incidentEta = readJet(out, 17);
+    result.substrateEta = readJet(out, 25);
+    return result;
+}
+
 export const phaseMethods = {
     /** True: every build since 0.5.0 carries the phase-dispersion kernel. */
     hasPhase() { return true; },
 
-    /**
-     * Phase, group delay, GDD and TOD at one wavelength : mirrors
-     * tmmPhaseDispersion() in src/js/phase.js.
-     *
-     * @param {number[][]} n0Jet  incident-medium index jet, 4 × [re, im]
-     * @param {number[][]} nsJet  substrate index jet
-     * @param {{nJet:number[][], d:number}[]} layers  keys checked by the caller
-     * @param {{omega?:number, sinTheta0Jet?:number[][]}} [options]
-     * @returns {{r: object|null, t: object|null}}
-     */
-    _phase(lambda_nm, theta_deg, polCode, { n0Jet, nsJet, layers }, options = {}) {
-        const N = layers.length;
-        const omega = options.omega ?? omegaFromLambdaNm(lambda_nm);
-        const sinJet = options.sinTheta0Jet || null;
-        // arena: layerJets[8N] | thick[N] | n0[8] | ns[8] | sin[8] | out[10]
-        const oLay = 0, oThick = 8 * N, oN0 = oThick + N, oNs = oN0 + 8,
-              oSin = oNs + 8, oOut = oSin + 8;
-        const need = oOut + 10;
-        const ptr = this._scratch(need);
-        const buf = this._view(ptr, need);
-        for (let i = 0; i < N; i++) {
-            writeJet(buf, oLay + 8 * i, layers[i].nJet);
-            buf[oThick + i] = layers[i].d;
-        }
-        writeJet(buf, oN0, n0Jet);
-        writeJet(buf, oNs, nsJet);
-        if (sinJet) writeJet(buf, oSin, sinJet);
-        const P = (off) => ptr + off * 8;
-        this._tmm_phase(lambda_nm, theta_deg, polCode | 0,
-            P(oN0), P(oNs), P(oLay), P(oThick), N, omega, sinJet ? P(oSin) : 0, P(oOut));
-        const out = this._view(ptr, need);
-        return { r: readPhase(out, oOut), t: readPhase(out, oOut + 5) };
+    /** Phase, group delay, GDD and TOD at one wavelength. */
+    _phase(...args) {
+        const { out } = runPoint(this, this._tmm_phase, args, 10);
+        return { r: readPhase(out, 0), t: readPhase(out, 5) };
     },
 
-    /**
-     * Deprecated, removed in 0.6.0: use phase(stack, wavelength, { angle, pol }).
-     * Takes the jets as three arguments, n0Jet, nsJet and layers [{ nJet, d }],
-     * then options { omega, sinTheta0Jet }.
-     * @returns {{r: object|null, t: object|null}}
-     */
-    tmmPhaseOne(lambda_nm, theta_deg, polCode, n0Jet, nsJet, layers, options = {}) {
-        warnOnce('tmmPhaseOne', 'phase');
-        checkLayerKeys(layers, 'nJet', 'd');
-        return this._phase(lambda_nm, theta_deg, polCode, { n0Jet, nsJet, layers }, options);
-    },
-
-    /**
-     * Deprecated, removed in 0.6.0: use phaseSpectrum(stack, wavelengths,
-     * { angle, pol }). Phase dispersion over a λ grid for one polarization.
-     *
-     * @param {number[]} lambdas
-     * @param {number[][][]} n0Jets  index jet per λ
-     * @param {number[][][]} nsJets  index jet per λ
-     * @param {number[][][][]} layerJets  [layer][λ] = index jet
-     * @param {number[]} thick  layer thicknesses (nm), length N
-     * @param {{omegas?:number[], sinJets?:number[][][]}} [options]
-     * @returns {{r: object, t: object}} each `{phaseRad, gd, gdd, tod,
-     *   magnitudeSquared}` of Float64Array(nLam). Failed samples hold NaN.
-     */
-    tmmPhaseSpectrum(lambdas, n0Jets, nsJets, layerJets, thick, theta_deg, polCode, options = {}) {
-        warnOnce('tmmPhaseSpectrum', 'phaseSpectrum');
-        return phaseSpectrumWasm(this, {
-            lambdas, n0Jets, nsJets, layerJets, thick, theta_deg: [Number(theta_deg)],
-            omegas: options.omegas, sinJets: options.sinJets,
-        }, polCode | 0);
-    },
-
-    /**
-     * Phase dispersion plus exact thickness derivatives : mirrors
-     * tmmPhaseThicknessJacobian(). Layers used AS-IS (index parity), their
-     * keys checked by the caller.
-     *
-     * @returns {{r, t}} each the phase quantities plus `dPhaseDeg`, `dGd`,
-     *   `dGdd`, `dTod` and `dLogMagnitudeSquared` as Float64Array(N).
-     */
-    _phaseJacobian(lambda_nm, theta_deg, polCode, { n0Jet, nsJet, layers }, options = {}) {
-        const N = layers.length;
-        const M = Math.max(1, N);
-        const omega = options.omega ?? omegaFromLambdaNm(lambda_nm);
-        const sinJet = options.sinTheta0Jet || null;
-        // arena: layerJets[8N] | thick[N] | n0[8] | ns[8] | sin[8] | out[10] | deriv[10M]
-        const oLay = 0, oThick = 8 * N, oN0 = oThick + N, oNs = oN0 + 8,
-              oSin = oNs + 8, oOut = oSin + 8, oDeriv = oOut + 10;
-        const need = oDeriv + 10 * M;
-        const ptr = this._scratch(need);
-        const buf = this._view(ptr, need);
-        for (let i = 0; i < N; i++) {
-            writeJet(buf, oLay + 8 * i, layers[i].nJet);
-            buf[oThick + i] = layers[i].d;
-        }
-        writeJet(buf, oN0, n0Jet);
-        writeJet(buf, oNs, nsJet);
-        if (sinJet) writeJet(buf, oSin, sinJet);
-        const P = (off) => ptr + off * 8;
-        this._tmm_phase_jacobian(lambda_nm, theta_deg, polCode | 0,
-            P(oN0), P(oNs), P(oLay), P(oThick), N, omega, sinJet ? P(oSin) : 0,
-            P(oOut), P(oDeriv));
-        const out = this._view(ptr, need);
-        const side = (phaseBase, derivBase) => {
-            const base = readPhase(out, phaseBase);
+    /** Phase quantities and their thickness derivatives in layer order. */
+    _phaseJacobian(...args) {
+        const { out, N } = runPoint(this, this._tmm_phase_jacobian, args, 10, 10);
+        const side = offset => {
+            const base = readPhase(out, offset);
             if (!base) return null;
-            const take = (q) => out.slice(oDeriv + (derivBase + q) * N, oDeriv + (derivBase + q) * N + N);
-            return {
-                ...base,
-                dPhaseDeg: take(0), dGd: take(1), dGdd: take(2), dTod: take(3),
-                dLogMagnitudeSquared: take(4),
-            };
+            PHASE_DERIVATIVES.forEach((key, j) => {
+                const start = 10 + (offset + j) * N;
+                base[key] = out.slice(start, start + N);
+            });
+            return base;
         };
-        return { r: side(oOut, 0), t: side(oOut + 5, 5) };
+        return { r: side(0), t: side(5) };
     },
 
-    /**
-     * Deprecated, removed in 0.6.0: use phaseJacobian(stack, wavelength,
-     * { angle, pol }). Arguments as tmmPhaseOne.
-     * @returns {{r, t}}
-     */
-    tmmPhaseJacobian(lambda_nm, theta_deg, polCode, n0Jet, nsJet, layers, options = {}) {
-        warnOnce('tmmPhaseJacobian', 'phaseJacobian');
-        checkLayerKeys(layers, 'nJet', 'd');
-        return this._phaseJacobian(lambda_nm, theta_deg, polCode, { n0Jet, nsJet, layers }, options);
+    _coefficientJets(...args) {
+        const { out } = runPoint(this, this._tmm_coefficient_jets, args, 33);
+        return readCoefficients(out);
+    },
+
+    _coefficientThicknessJets(...args) {
+        const { out, N } = runPoint(this, this._tmm_coefficient_thickness_jets, args, 33, 16);
+        return readCoefficients(out, N);
+    },
+
+    _coefficientPhaseDispersion(coefficientJet, logScale = 0) {
+        const ptr = this._scratch(8 + 5);
+        writeJet(this._view(ptr, 8), 0, coefficientJet);
+        const out = ptr + 8 * 8;
+        this._tmm_coefficient_phase_dispersion(ptr, logScale, out);
+        return readPhase(this._view(out, 5), 0);
+    },
+
+    _coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJets) {
+        const N = thicknessJets.length;
+        const inputs = 8 + 8 * N;
+        const ptr = this._scratch(inputs + 5 * Math.max(1, N));
+        const buf = this._view(ptr, inputs);
+        writeJet(buf, 0, coefficientJet);
+        for (let i = 0; i < N; i++) writeJet(buf, 8 + 8 * i, thicknessJets[i]);
+        const out = ptr + inputs * 8;
+        this._tmm_coefficient_phase_thickness_derivatives(ptr, ptr + 8 * 8, N, out);
+        const values = this._view(out, 5 * N);
+        const keys = ['phaseDeg', 'gd', 'gdd', 'tod', 'logMagnitudeSquared'];
+        return named(keys, keys.map((_, j) => Array.from(values.subarray(j * N, (j + 1) * N))));
     },
 
     /** True: every build since 0.5.0 carries the batched phase Jacobian. */
     hasPhaseJacobianSpectrum() { return true; },
-
-    /**
-     * Deprecated, removed in 0.6.0: use phaseJacobianSpectrum(stack,
-     * wavelengths, { angle, pol }). Arguments as tmmPhaseSpectrum.
-     *
-     * @returns {{r: object, t: object}} each the five Float64Array(nLam) of
-     *   tmmPhaseSpectrum plus `dPhaseDeg`, `dGd`, `dGdd`, `dTod` and
-     *   `dLogMagnitudeSquared` as Float64Array(nLam × N), the derivative for
-     *   wavelength i and layer k at `[i * N + k]`.
-     */
-    tmmPhaseJacobianSpectrum(lambdas, n0Jets, nsJets, layerJets, thick, theta_deg, polCode, options = {}) {
-        warnOnce('tmmPhaseJacobianSpectrum', 'phaseJacobianSpectrum');
-        return phaseJacobianSpectrumWasm(this, {
-            lambdas, n0Jets, nsJets, layerJets, thick, theta_deg: [Number(theta_deg)],
-            omegas: options.omegas, sinJets: options.sinJets,
-        }, polCode | 0);
-    },
 };
 
 // The angular frequencies and incident sines that follow the stack in the

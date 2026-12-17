@@ -1,13 +1,18 @@
 # Changelog
 
-## Rust 0.1.1
+## Unreleased (JavaScript and Python 0.6.0, Rust 0.2.0)
 
-- Shortened the crate README. The Rust API and calculations are unchanged.
+- Calculate reflection, transmission and absorption for coated plates and other stacks with one or more incoherent layers in JavaScript, WebAssembly, Python, Rust and C.
+- Use `rtaSpectrumPolarized` in JavaScript and WebAssembly, `rta_spectrum_polarized` in Python and Rust, or `tmm_rta_spectrum_polarized` in C to compute a coherent band in just s or p. The existing spectrum calls still return both polarizations.
+- Full spectra at normal incidence reuse the common s and p result. Python prepares sampled layer indices in a single NumPy table.
+- Read complex reflection and transmission coefficients as Taylor jets, including thickness derivatives, in all five implementations. The four existing JavaScript coefficient helpers remain available without warnings.
+- JavaScript and WebAssembly remove the 0.4 calls with stack-based replacements after warnings throughout 0.5.x. The [migration table](docs/api.md#the-names-of-04) covers renamed methods and the new argument order.
+- Each language now has a guide and runnable examples alongside the shared API reference.
 
 ## Rust 0.1.0
 
 - First Rust crate with the shared power, thickness-derivative, needle, phase and deposition calls.
-- Adds Rust examples and comparisons with the JavaScript and C kernels.
+- Adds Rust examples.
 
 ## [0.5.1] - 2026-11-09
 

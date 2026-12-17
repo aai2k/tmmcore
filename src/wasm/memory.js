@@ -1,6 +1,6 @@
 /**
  * memory.js : kernel memory for the bindings of a WebAssembly instance: the
- * methods that place inputs and read outputs, the writers of a call's layers
+ * methods that place inputs and read outputs, the writer of a stack's layers
  * at one wavelength, and onGrid, which places a wavelength grid in the layout
  * the grid exports take.
  *
@@ -16,6 +16,10 @@ import { valueAt } from '../js/stack.js';
 
 export const memoryMethods = {
     _alloc(nDoubles) {
+        // The byte count passed to wasm32 malloc must fit in an unsigned i32.
+        if (!Number.isSafeInteger(nDoubles) || nDoubles < 0 || nDoubles * 8 > 0xffffffff) {
+            throw new RangeError('tmmWasm: allocation size outside wasm32 range');
+        }
         const ptr = this.malloc(nDoubles * 8);
         if (!ptr) throw new Error('tmmWasm: malloc failed');
         return ptr;
@@ -34,6 +38,9 @@ export const memoryMethods = {
     _scratch(nDoubles) {
         if (this._scratchN < nDoubles) {
             if (this._scratchPtr) this.free(this._scratchPtr);
+            // A failed allocation must not leave the freed block reusable.
+            this._scratchPtr = 0;
+            this._scratchN = 0;
             this._scratchPtr = this._alloc(nDoubles);
             this._scratchN = nDoubles;
         }
@@ -42,19 +49,9 @@ export const memoryMethods = {
 };
 
 /**
- * The layers of a call at one wavelength as the kernels take them, n, k and d
- * per layer from view[0]. The methods of 0.4 carry ñ as [re, im] in n
- * (writePairLayers); a stack's layers carry n and k, a missing k read as 0
- * (writeStackLayers, stack.js).
+ * A checked stack at one wavelength. Each layer occupies three consecutive
+ * doubles, n, k and d, starting at view[0]. A missing k means zero.
  */
-export function writePairLayers(view, layers) {
-    for (let i = 0; i < layers.length; i++) {
-        view[3 * i] = layers[i].n[0];
-        view[3 * i + 1] = layers[i].n[1];
-        view[3 * i + 2] = layers[i].d;
-    }
-}
-
 export function writeStackLayers(view, layers) {
     for (let i = 0; i < layers.length; i++) {
         view[3 * i] = layers[i].n;
@@ -63,18 +60,11 @@ export function writeStackLayers(view, layers) {
     }
 }
 
-const writePair = (view, at, pair) => {
-    view[at] = pair[0];
-    view[at + 1] = pair[1];
-};
-
 // Where a grid keeps its indices, and how row `row` of them is written at
 // wavelength i: ñ as [re, im] in 2 doubles, a jet as 4 × [re, im] in 8. A
-// PAIRS or JETS row holds one entry per wavelength. A STACK row is a medium or
+// JETS row holds one entry per wavelength. A STACK row is a medium or
 // layer of a checked stack (stack.js), whose n and k are each one value or one
 // per wavelength.
-export const PAIRS = { incident: 'n0List', substrate: 'nsList', layers: 'layerNK', width: 2,
-    write: (view, at, row, i) => writePair(view, at, row[i]) };
 export const JETS = { incident: 'n0Jets', substrate: 'nsJets', layers: 'layerJets', width: 8,
     write: (view, at, row, i) => writeJet(view, at, row[i]) };
 export const STACK = { incident: 'incident', substrate: 'substrate', layers: 'layers', width: 2,
@@ -95,7 +85,7 @@ export const named = (keys, values) => Object.fromEntries(keys.map((key, i) => [
  * fresh view, since memory growth detaches older ones.
  *
  * putTable(table, nRows, kind) places row table[r] for r < nRows at every
- * wavelength i, row-major, as `kind` writes it. A PAIRS or JETS row is read by
+ * wavelength i, row-major, as `kind` writes it. A JETS row is read by
  * index, so it may be any list, typed or not, and longer than the grid.
  */
 export function onGrid(wasm, grid, indices, body) {

@@ -141,21 +141,76 @@ function gridMatchesPoints(what, widths, grid, point) {
 }
 
 // ── R, T, A over a grid, one angle and one per wavelength ───────────────────
-for (const thetas of [THETAS, [30]]) {
-    withArena(a => {
-        const outs = Array.from({ length: 6 }, () => a.out(nLam));
-        kernel._tmm_rta_spectrum(...gridAt(a, thetas), ...gridStack(a), ...outs);
-        const grid = outs.map(ptr => a.read(ptr, nLam));
-        for (let li = 0; li < nLam * 2; li++) {
-            const [lambdaIndex, pol] = [li >> 1, li & 1];
+function powerGrid(a, thetas, spectrum, ...mask) {
+    const outputs = Array.from({ length: 6 }, () => a.out(nLam));
+    spectrum(...gridAt(a, thetas), ...gridStack(a), ...mask, ...outputs);
+    return outputs.map(ptr => a.read(ptr, nLam));
+}
+
+function polarizedGrid(a, thetas, pol) {
+    const outputs = Array.from({ length: 3 }, () => a.out(nLam));
+    kernel._tmm_rta_spectrum_polarized(...gridAt(a, thetas), pol, ...gridStack(a), ...outputs);
+    return outputs.flatMap(ptr => a.read(ptr, nLam));
+}
+
+function checkPowerPoints(a, thetas, grid, point, ...mask) {
+    LAMBDAS.forEach((lambda, li) => {
+        for (const pol of [0, 1]) {
             const out = a.out(3);
-            kernel._tmm_rta(LAMBDAS[lambdaIndex], thetas[thetas.length > 1 ? lambdaIndex : 0], pol,
-                ...pointStack(a, lambdaIndex), out);
-            same(a.read(out, 3), grid.slice(3 * pol, 3 * pol + 3).map(q => q[lambdaIndex]),
-                `tmm_rta_spectrum θ×${thetas.length} λ${lambdaIndex} pol ${pol}`);
+            point(lambda, thetas[li] ?? thetas[0], pol, ...pointStack(a, li), ...mask, out);
+            same(a.read(out, 3), grid.slice(3 * pol, 3 * pol + 3).map(q => q[li]),
+                `RTA θ×${thetas.length} λ${li} pol ${pol} mask ${mask}`);
         }
     });
 }
+
+for (const thetas of [THETAS, [30]]) {
+    withArena(a => {
+        const coherent = powerGrid(a, thetas, kernel._tmm_rta_spectrum);
+        checkPowerPoints(a, thetas, coherent, kernel._tmm_rta);
+        for (const pol of [0, 1]) {
+            same(polarizedGrid(a, thetas, pol), coherent.slice(3 * pol, 3 * pol + 3).flat(),
+                `one polarization θ×${thetas.length} pol ${pol}`);
+        }
+        for (const mask of [0, a.put(Array(N).fill(0))]) {
+            const grid = powerGrid(a, thetas, kernel._tmm_rta_spectrum_mixed, mask);
+            same(grid.flat(), coherent.flat(), 'coherent mask');
+            checkPowerPoints(a, thetas, coherent, kernel._tmm_rta_mixed, mask);
+        }
+        const mask = a.put([0, 1, 1, 0]);
+        const mixed = powerGrid(a, thetas, kernel._tmm_rta_spectrum_mixed, mask);
+        assert.ok(mixed.flat().every(Number.isFinite));
+        assert.notDeepEqual(mixed, coherent);
+        checkPowerPoints(a, thetas, mixed, kernel._tmm_rta_mixed, mask);
+    });
+}
+
+withArena(a => {
+    for (const pol of [-1, 2]) {
+        const out = a.out(3);
+        kernel._tmm_rta_mixed(LAMBDAS[0], 45, pol, ...pointStack(a, 0), a.put([0, 1, 0, 0]), out);
+        same(a.read(out, 3), Array(3).fill(NaN), `mixed point polarization ${pol}`);
+        same(polarizedGrid(a, THETAS, pol), Array(3 * nLam).fill(NaN), `invalid polarization ${pol}`);
+    }
+    for (const invalid of [-1, 0.5, 2, NaN, Infinity]) {
+        const mask = a.put([0, 1, 0, invalid]);
+        const out = a.out(3);
+        kernel._tmm_rta_mixed(LAMBDAS[0], 0, 0, ...pointStack(a, 0), mask, out);
+        same(a.read(out, 3), Array(3).fill(NaN), `point mask ${invalid}`);
+        const grid = powerGrid(a, THETAS, kernel._tmm_rta_spectrum_mixed, mask);
+        same(grid.flat(), Array(6 * nLam).fill(NaN), `grid mask ${invalid}`);
+    }
+});
+
+withArena(a => {
+    const mask = a.put([1, 1, 1, 1]);
+    const layers = a.put([2, 0.1, 0, 1.7, 0, -5, 1.3, 0, NaN, 1.5, 0, 1e6]);
+    const args = [550, 45, 1, 1, 0, 1, 0];
+    const actual = a.out(3), plate = a.out(3);
+    kernel._tmm_rta_mixed(...args, layers, 4, mask, actual);
+    kernel._tmm_rta_mixed(...args, a.put([1.5, 0, 1e6]), 1, mask, plate);
+    same(a.read(actual, 3), a.read(plate, 3), 'absent incoherent layers');
+});
 
 // ── Derivative and phase grids against their one-wavelength calls ──────────
 // Each over one angle per wavelength and over one angle for the whole grid.
@@ -397,6 +452,24 @@ for (const [name, args] of INSTANCE_CASES) {
 for (const notAJet of [A.slice(0, 3), [1.7, 0.02], A.map(term => term[0]), null]) {
     assert.throws(() => kernel.jetSqrt(notAJet), TypeError, `jetSqrt(${JSON.stringify(notAJet)})`);
     assert.throws(() => kernel.jetAdd(A, notAJet), TypeError, `jetAdd(A, ${JSON.stringify(notAJet)})`);
+}
+
+// A failed scratch growth frees the old block. Even a small call must
+// allocate again instead of writing to the freed address.
+{
+    const expected = kernel.jetConstant(1.5);
+    const malloc = kernel.malloc;
+    kernel.malloc = () => 0;
+    try {
+        assert.throws(() => kernel._alloc(2 ** 29 + 1), /outside wasm32 range/);
+        assert.throws(() => kernel._scratch(kernel._scratchN + 1), /malloc failed/);
+        assert.equal(kernel._scratchPtr, 0);
+        assert.equal(kernel._scratchN, 0);
+        assert.throws(() => kernel.jetConstant(1.5), /malloc failed/);
+    } finally {
+        kernel.malloc = malloc;
+    }
+    assert.deepEqual(kernel.jetConstant(1.5), expected, 'scratch recovers after allocation failure');
 }
 
 console.log(`${checks} values checked; worst jet difference through the math library ${worstLibm.toExponential(2)}`);

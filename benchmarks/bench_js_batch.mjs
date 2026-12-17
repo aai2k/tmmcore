@@ -9,11 +9,9 @@
  * the driver there loops over the stacks for Byrnes' tmm and for tmm_faster.
  * What the caller pays is the total time for the same work.
  *
- * The thicknesses are jittered by 10% (one standard deviation), the spread
- * bench_fast.py applies, from this file's own seeded generator: the stacks
- * have the same spread as those of bench_fast.py but are not the same draws.
+ * bench_c.py writes the shared 128 sets of thicknesses per stack.
  *
- * Run: node bench_js_batch.mjs
+ * Run: node bench_js_batch.mjs after bench_c.py
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -30,20 +28,7 @@ const { cases } = JSON.parse(readFileSync(join(HERE, 'cases.json'), 'utf8'));
 
 const NBATCH = 128;
 
-// Seeded jitter: mulberry32 for the uniform draws, Box-Muller for the normal.
-function makeRng(seed) {
-    let a = seed >>> 0;
-    return () => {
-        a |= 0; a = (a + 0x6D2B79F5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-function gauss(rng) {
-    const u = Math.max(rng(), 1e-12), v = rng();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
+const batches = JSON.parse(readFileSync(join(HERE, 'build', 'batches.json'), 'utf8'));
 
 // A case as the stack rtaSpectrum takes, each n and k one value per
 // wavelength, with the thicknesses given.
@@ -59,15 +44,15 @@ function stackOf(c, thick) {
 
 // The NBATCH stacks of a case, built before any timing.
 function makeBatch(c) {
-    const rng = makeRng(0);
-    const out = [];
-    for (let s = 0; s < NBATCH; s++) {
-        out.push(stackOf(c, c.thick.map(d => d * (1 + 0.1 * gauss(rng)))));
+    const rows = batches[c.name];
+    if (rows.length !== NBATCH || rows.some(row => row.length !== c.nLayers)) {
+        throw new Error(`Invalid batch for ${c.name}, rerun bench_c.py`);
     }
-    return out;
+    return rows.map(thick => stackOf(c, thick));
 }
 
-function timeIt(fn, minReps = 2, minSeconds = 1.0) {
+function timeIt(fn, minReps = 2, minSeconds = 0.5) {
+    fn(); // warm up outside the timed interval
     let best = Infinity, reps = 0;
     const t0 = Number(process.hrtime.bigint());
     while (reps < minReps || (Number(process.hrtime.bigint()) - t0) / 1e9 < minSeconds) {

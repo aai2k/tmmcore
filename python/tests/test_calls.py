@@ -9,11 +9,13 @@ growing stack's lifetime.
 """
 
 import unittest
+from unittest import mock
 
 import numpy as np
 
 import tmmcore
 from tmmcore import _stack
+from tmmcore._library import lib
 
 # A high and a low index layer, each a quarter wave at 550 nm.
 PAIR = {"incident": 1.0, "substrate": 1.52,
@@ -35,6 +37,19 @@ class Complex(complex):
 
 
 class Arguments(unittest.TestCase):
+    def test_polarized_spectrum(self):
+        with self.assertRaisesRegex(TypeError, "pol"):
+            tmmcore.rta_spectrum_polarized(PAIR, GRID)
+        for pol in ("avg", "x", None, 1, np.array(["s", "p"])):
+            with self.assertRaisesRegex(TypeError, "pol must be 's' or 'p'"):
+                tmmcore.rta_spectrum_polarized(PAIR, GRID, pol=pol)
+        with self.assertRaisesRegex(TypeError, "angle must be a number or 5 numbers"):
+            tmmcore.rta_spectrum_polarized(PAIR, GRID, angle=[0, 10], pol="s")
+        for flag in (True, False):
+            marked = with_layers(PAIR, {"n": 1.52, "d": 1e6, "incoherent": flag})
+            with self.assertRaisesRegex(TypeError, "layer 0 has 'incoherent'"):
+                tmmcore.rta_spectrum_polarized(marked, GRID, pol="p")
+
     def test_pol(self):
         with self.assertRaisesRegex(TypeError, "pol must be 's', 'p' or 'avg'"):
             tmmcore.rta(PAIR, 550, pol="x")
@@ -138,6 +153,19 @@ class Arguments(unittest.TestCase):
 
 
 class Results(unittest.TestCase):
+    def test_polarized_spectrum(self):
+        sampled = with_layers(PAIR, {"n": np.linspace(2.4, 2.3, 5), "k": np.linspace(0.01, 0.02, 5), "d": 50})
+        for stack in (PAIR, METAL, sampled, with_layers(PAIR)):
+            for angle in (0, 45, [0, 12, 35, 57, 78]):
+                both = tmmcore.rta_spectrum(stack, GRID, angle=angle)
+                for pol in ("s", "p"):
+                    with mock.patch.object(lib, "tmm_rta_spectrum", side_effect=AssertionError):
+                        single = tmmcore.rta_spectrum_polarized(stack, GRID, angle=angle, pol=pol)
+                    self.assertEqual(list(single), ["R", "T", "A"])
+                    for key, values in single.items():
+                        self.assertEqual(values.shape, GRID.shape)
+                        self.assertEqual(values.tobytes(), both[key + pol].tobytes())
+
     def test_avg_is_the_mean_of_s_and_p(self):
         s, p, avg = (tmmcore.rta(PAIR, 550, angle=45, pol=pol) for pol in ("s", "p", "avg"))
         for key in ("R", "T", "A"):

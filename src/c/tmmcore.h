@@ -36,6 +36,29 @@ void tmm_rta_spectrum(const double *lambdas, int nLam,
                       double *outRs, double *outTs, double *outAs,
                       double *outRp, double *outTp, double *outAp);
 
+/* Coherent spectrum for one polarization. Any pol other than 0 (s) or 1
+ * (p) makes all three output arrays NaN. */
+void tmm_rta_spectrum_polarized(const double *lambdas, int nLam,
+                                const double *theta_deg, int nTheta, int pol,
+                                const double *n0arr, const double *nsarr,
+                                const double *matNK, const double *thick, int N,
+                                double *outR, double *outT, double *outA);
+
+/* Same inputs and outputs, with an optional mask of N doubles in layer order.
+ * 1 marks an incoherent layer, 0 a coherent one. NULL means all coherent.
+ * Any other entry or a pol other than 0 or 1 makes every output NaN. */
+void tmm_rta_mixed(double lambda_nm, double theta_deg, int pol,
+                   double n0_re, double n0_im, double ns_re, double ns_im,
+                   const double *layers, int N, const double *incoherent, double *out);
+
+void tmm_rta_spectrum_mixed(const double *lambdas, int nLam,
+                            const double *theta_deg, int nTheta,
+                            const double *n0arr, const double *nsarr,
+                            const double *matNK, const double *thick, int N,
+                            const double *incoherent,
+                            double *outRs, double *outTs, double *outAs,
+                            double *outRp, double *outTp, double *outAp);
+
 /* Thickness derivatives */
 
 void tmm_jacobian(double lambda_nm, double theta_deg, int pol,
@@ -104,6 +127,35 @@ void tmm_phase_jacobian_spectrum(const double *lambdas, int nLam,
                                  const double *matJets, const double *thick, int N,
                                  const double *omegas, const double *sinJets,
                                  double *out, double *deriv);
+
+/* Coefficient jets at one wavelength, with the inputs of tmm_phase.
+ * Each jet holds four complex Taylor coefficients in ascending order,
+ * [f, f', f''/2!, f'''/3!], each complex value stored as [re, im].
+ * out33 contains the reflection jet at 0, transmission jet at 8, transmission
+ * log scale at 16, incident admittance jet at 17 and exit admittance jet at 25.
+ * Multiply |t| by exp(-out33[16]) to restore attenuation in opaque layers.
+ * deriv16N holds N reflection jets followed by N transmission jets, one
+ * thickness derivative per layer in each group, with the same scale as t. */
+void tmm_coefficient_jets(double lambda, double theta_deg, int pol,
+                          const double *n0jet, const double *nsjet,
+                          const double *layerJets, const double *thick, int N,
+                          double omega, const double *sinJet, double *out33);
+
+void tmm_coefficient_thickness_jets(double lambda, double theta_deg, int pol,
+                                    const double *n0jet, const double *nsjet,
+                                    const double *layerJets, const double *thick, int N,
+                                    double omega, const double *sinJet, double *out33, double *deriv16N);
+
+/* For reflection pass logScale = 0, for transmission use out33[16].
+ * out5 = [phaseRad, GD, GDD, TOD, magnitudeSquared]. A zero coefficient
+ * has undefined phase and yields five NaNs. */
+void tmm_coefficient_phase_dispersion(const double *coefficientJet, double logScale, double *out5);
+
+/* For one coefficient and its N thickness jets, out5N holds five rows
+ * of N derivatives in layer order, for phase in degrees, GD, GDD, TOD,
+ * and the natural log of the squared magnitude. */
+void tmm_coefficient_phase_thickness_derivatives(const double *coefficientJet,
+                                                 const double *thicknessJets, int N, double *out5N);
 
 void tmm_omega_from_lambda_nm(const double *lambda_nm, int count, double *out);
 

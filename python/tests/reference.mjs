@@ -72,8 +72,26 @@ for (const [rows, angle, pol] of product(Object.values(STACKS), GRID_ANGLES, RTA
     const stack = stackOf(rows);
     const kwargs = { angle, pol };
     add('rta_spectrum', [stack, LAMBDAS], kwargs, kernel.rtaSpectrum(stack, LAMBDAS, kwargs));
+    if (pol !== 'avg') {
+        add('rta_spectrum_polarized', [stack, LAMBDAS], kwargs, kernel.rtaSpectrumPolarized(stack, LAMBDAS, kwargs));
+    }
     add('jacobian_spectrum', [stack, LAMBDAS], kwargs, kernel.jacobianSpectrum(stack, LAMBDAS, kwargs));
     add('hessian_spectrum', [stack, LAMBDAS], kwargs, kernel.hessianSpectrum(stack, LAMBDAS, kwargs));
+}
+
+// A coated, absorbing plate, both with a mask and marked on the glass layer.
+const plate = {
+    incident: 1, substrate: 1,
+    layers: [{ n: 1.38, d: 98 }, { n: 1.52, k: 1e-5, d: 1e6 }, { n: 2.12, d: 72 }],
+};
+const mask = [false, true, false];
+const marked = { ...plate, layers: plate.layers.map((layer, i) => ({ ...layer, incoherent: mask[i] })) };
+for (const pol of RTA_POLS) {
+    const point = { angle: 45, pol }, grid = { angle: ANGLES, pol };
+    add('rta', [marked, 550], point, kernel.rta(marked, 550, point));
+    add('rta_mixed', [plate, mask, 550], point, kernel.rtaMixed(plate, mask, 550, point));
+    add('rta_spectrum', [marked, LAMBDAS], grid, kernel.rtaSpectrum(marked, LAMBDAS, grid));
+    add('rta_spectrum_mixed', [plate, mask, LAMBDAS], grid, kernel.rtaSpectrumMixed(plate, mask, LAMBDAS, grid));
 }
 
 // Indices per wavelength: the phase stacks' Cauchy materials at their values.

@@ -1,9 +1,12 @@
-//! Transfer-matrix kernel: complex amplitude and power coefficients of a coherent
-//! stack of absorbing, dispersive layers, in s and p light at any angle.
+//! Transfer-matrix kernel for absorbing, dispersive layers in s and p light at
+//! any angle. Coherent stacks give amplitudes and powers. Stacks with thick
+//! incoherent layers give powers.
 //!
 //! Start with [`rta`] or [`rta_spectrum`]. A [`Stack`] lists the layers
 //! from the incident side to the substrate. [`GridValues`] supplies either
-//! a constant or one sample per wavelength.
+//! a constant or one sample per wavelength. For a plate or several thick
+//! layers, use [`rta_mixed`] or [`rta_spectrum_mixed`]. For one linear
+//! polarization of a coherent band, use [`rta_spectrum_polarized`].
 //!
 //! [`jacobian`], [`hessian`] and [`needle_scan`] give exact thickness
 //! derivatives. [`phase`] and [`phase_jacobian`] use [`Jet`] for the
@@ -13,6 +16,8 @@
 //!
 //! [`coefficients`], [`field_profile`] and [`interface_admittances`]
 //! expose amplitudes, the electric field and the admittance at each interface.
+//! [`coefficient_jets`] and [`coefficient_thickness_jets`] give complex r and t
+//! as Taylor jets in angular frequency, with optional thickness derivatives.
 //!
 //! # Example
 #![doc = concat!("```rust\n", include_str!("../examples/quarter_wave.rs"), "```")]
@@ -31,8 +36,8 @@
 //!   (Macleod 5th ed., Section 9.2), so `r_p = r_s` at normal incidence. This is
 //!   the opposite sign to the Fresnel `r_p` of Born and Wolf.
 //! - Wavelengths and thicknesses in nm, angles in degrees from the normal.
-//! - Every medium's angle follows from the real invariant `Re(n0) sin(theta0)`,
-//!   as Essential Macleod takes it. For an absorbing incident medium the
+//! - Every medium's angle follows from the real invariant `Re(n0) sin(theta0)`.
+//!   For an absorbing incident medium the
 //!   transmittance carries the complex incident admittance (Macleod Eq. 2.83), so
 //!   `R + T` over lossless layers departs from 1 by the interference of the
 //!   incident and reflected waves in that medium, and the absorptance of the
@@ -54,6 +59,7 @@ mod growing;
 mod jet;
 mod lanes;
 mod layer;
+mod mixed;
 mod phase;
 mod phase_api;
 mod power_api;
@@ -74,10 +80,12 @@ pub use growing::{
 };
 pub use jet::{JET_ORDER, Jet};
 pub use num_complex::Complex64;
+pub use phase::coefficient_phase as coefficient_phase_dispersion;
 pub use phase::omega_from_wavelength_nm as omega_from_lambda_nm;
 pub use phase::{
-    C_NM_PER_FS, CoefficientJets, JetLayer, JetStack, Phase, PhaseDerivatives, PhaseDispersion,
-    PhaseJacobian, PhaseWithDerivatives, coefficient_jets, coefficient_phase,
+    C_NM_PER_FS, CoefficientJets, CoefficientThicknessJets, JetLayer, JetStack, Phase,
+    PhaseDerivatives, PhaseDispersion, PhaseJacobian, PhaseWithDerivatives, coefficient_jets,
+    coefficient_phase, coefficient_phase_thickness_derivatives, coefficient_thickness_jets,
     omega_from_wavelength_nm, phase_dispersion, phase_thickness_jacobian,
 };
 pub use phase_api::{
@@ -86,7 +94,8 @@ pub use phase_api::{
 };
 pub use power_api::{
     NeedleOptions, PowerPolarization, RtaOptions, RtaSpectrum, hessian, hessian_spectrum, jacobian,
-    jacobian_spectrum, needle_scan, needle_scan_spectrum, rta, rta_spectrum,
+    jacobian_spectrum, needle_scan, needle_scan_spectrum, rta, rta_mixed, rta_spectrum,
+    rta_spectrum_mixed, rta_spectrum_polarized,
 };
 pub use spectrum::{GridLayer, GridStack, PolarizedSpectrum, Spectrum, spectrum};
 pub use stack::{Coefficients, Layer, Polarization, Rta, Stack, coefficients};

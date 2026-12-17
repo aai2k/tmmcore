@@ -12,7 +12,7 @@
  * propagation factors e^{iδ}, never forms cosh, and shares no code with the
  * characteristic matrix:
  *
- *   • tmm(), and T as the Jacobian, Hessian and needle scan report it
+ *   • rta(), and T as the Jacobian, Hessian and needle scan report it
  *   • |t|² and the phase of t from the phase kernel
  *   • the WebAssembly kernel: tmm_rta, tmm_rta_spectrum, the phase kernels and
  *     the three growing-stack kernels
@@ -25,12 +25,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { tmm } from '../src/js/rta.js';
-import { tmmThicknessJacobian, tmmThicknessHessian, tmmNeedleScan } from '../src/js/derivatives.js';
-import { layerLogScale } from '../src/js/primitives.js';
-import { tmmPhaseDispersion, tmmPhaseThicknessJacobian } from '../src/js/phase.js';
-import { jetConstant } from '../src/js/jet.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import * as tmmcore from '../src/js/index.js';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -81,8 +77,8 @@ function normalComponent(n, a) {
     return root;
 }
 
-function airy(lambda, thetaDeg, pol, n0, ns, layers) {
-    const rad = thetaDeg * Math.PI / 180;
+function airy({ lambda, theta, pol, n0, ns, layers }) {
+    const rad = theta * Math.PI / 180;
     const a = n0[0] * Math.sin(rad);
     // The incident medium is transparent here and keeps its own cosine.
     const eta = (n, i) => {
@@ -130,7 +126,7 @@ const CASES = [
 ];
 
 const RUNS = CASES.flatMap(c => c.lambdas.flatMap(lambda => c.angles.flatMap(theta =>
-    ['s', 'p'].map(pol => ({ ...c, lambda, theta, pol, code: pol === 'p' ? 1 : 0,
+    ['s', 'p'].map(pol => ({ ...c, lambda, theta, pol,
         at: `${c.name}, ${lambda} nm, ${theta}° ${pol}` })))));
 
 // R, which the held factor cannot reach, agrees to rounding amplified by the
@@ -138,17 +134,43 @@ const RUNS = CASES.flatMap(c => c.lambdas.flatMap(lambda => c.angles.flatMap(the
 // 80°. T past the bound is what is under test.
 const R_TOLERANCE = 5e-12;
 const T_TOLERANCE = 1e-12;
-const asJets = layers => layers.map(({ n, d }) => ({ nJet: jetConstant(n[0], n[1]), d }));
 const wrap = angle => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
+
+function evaluate(api, { n0, ns, layers, lambda, theta, pol }) {
+    const stack = stackOf(n0, ns, layers);
+    const options = { angle: theta, pol };
+    const needles = { ...options, candidates: [mediumOf(SIO2)], fractions: [0.5] };
+    return {
+        plain: api.rta(stack, lambda, options),
+        derivatives: [
+            ['Jacobian', api.jacobian(stack, lambda, options)],
+            ['Hessian', api.hessian(stack, lambda, options)],
+            ['needle scan', api.needleScan(stack, lambda, needles)],
+        ],
+        phases: [
+            ['phase kernel', api.phase(stack, lambda, options)],
+            ['phase Jacobian', api.phaseJacobian(stack, lambda, options)],
+        ],
+    };
+}
+
+// |t|² times the admittance ratio is T. The phase of t has Macleod's sign.
+function checkPhases(phases, exact, at) {
+    const Tfac = exact.etaS[0] / exact.eta0[0];
+    for (const [name, phase] of phases) {
+        relNear(Tfac * phase.t.magnitudeSquared, exact.T, T_TOLERANCE, `${at}: |t|² of the ${name}`);
+        near(wrap(phase.t.phaseRad + Math.atan2(exact.t[1], exact.t[0])), 0, 1e-9,
+            `${at}: phase of t from the ${name}`);
+    }
+}
 
 // ── The JavaScript evaluators ────────────────────────────────────────────────
 
 let worstBefore = 1;
 const heldBy = new Map();
 for (const run of RUNS) {
-    const args = [run.lambda, run.theta, run.pol, run.n0, run.ns, run.layers];
-    const exact = airy(...args);
-    const plain = tmm(...args);
+    const exact = airy(run);
+    const { plain, derivatives, phases } = evaluate(tmmcore, run);
     near(plain.R, exact.R, R_TOLERANCE, `${run.at}: R`);
     relNear(plain.T, exact.T, T_TOLERANCE, `${run.at}: T`);
 
@@ -157,34 +179,18 @@ for (const run of RUNS) {
     const excess = run.layers.reduce((sum, { n, d }) => {
         const rad = run.theta * Math.PI / 180;
         const cosTheta = div(normalComponent(n, run.n0[0] * Math.sin(rad)), n);
-        return sum + layerLogScale(n, d, run.lambda, cosTheta);
+        return sum + tmmcore.layerLogScale(n, d, run.lambda, cosTheta);
     }, 0);
     if (!run.held) assert.equal(excess, 0, `${run.at}: a layer past the bound`);
     heldBy.set(run.name, Math.max(heldBy.get(run.name) ?? 0, excess));
     worstBefore = Math.max(worstBefore, Math.exp(2 * excess));
 
-    for (const [name, result] of [
-        ['Jacobian', tmmThicknessJacobian(...args)],
-        ['Hessian', tmmThicknessHessian(...args)],
-        ['needle scan', tmmNeedleScan(...args, [SIO2], [0.5])],
-    ]) {
+    for (const [name, result] of derivatives) {
         near(result.R, exact.R, R_TOLERANCE, `${run.at}: R of the ${name}`);
         relNear(result.T, exact.T, T_TOLERANCE, `${run.at}: T of the ${name}`);
     }
 
-    // The phase kernel: |t|² times the admittance ratio is T, and the phase
-    // of t is the one the recursion builds (reported with Macleod's sign).
-    const Tfac = exact.etaS[0] / exact.eta0[0];
-    const n0Jet = jetConstant(run.n0[0], run.n0[1]);
-    const nsJet = jetConstant(run.ns[0], run.ns[1]);
-    for (const [name, phase] of [
-        ['phase kernel', tmmPhaseDispersion(run.lambda, run.theta, run.pol, n0Jet, nsJet, asJets(run.layers))],
-        ['phase Jacobian', tmmPhaseThicknessJacobian(run.lambda, run.theta, run.pol, n0Jet, nsJet, asJets(run.layers))],
-    ]) {
-        relNear(Tfac * phase.t.magnitudeSquared, exact.T, T_TOLERANCE, `${run.at}: |t|² of the ${name}`);
-        near(wrap(phase.t.phaseRad + Math.atan2(exact.t[1], exact.t[0])), 0, 1e-9,
-            `${run.at}: phase of t from the ${name}`);
-    }
+    checkPhases(phases, exact, run.at);
 }
 
 for (const c of CASES.filter(c => c.held)) {
@@ -194,56 +200,40 @@ for (const c of CASES.filter(c => c.held)) {
 // ── The WebAssembly kernel ───────────────────────────────────────────────────
 
 const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
-const kernel = existsSync(WASM) ? await instantiateTmmWasm(readFileSync(WASM)) : null;
+const kernel = existsSync(WASM) ? await tmmcore.instantiateTmmWasm(readFileSync(WASM)) : null;
 if (kernel) {
     for (const run of RUNS) {
-        const exact = airy(run.lambda, run.theta, run.pol, run.n0, run.ns, run.layers);
-        const kargs = [run.lambda, run.theta, run.code, run.n0, run.ns, run.layers];
-        const one = kernel.tmmOne(...kargs);
-        near(one.R, exact.R, R_TOLERANCE, `wasm ${run.at}: R`);
-        relNear(one.T, exact.T, T_TOLERANCE, `wasm ${run.at}: T`);
-        relNear(kernel.tmmJacobian(...kargs).T, exact.T, T_TOLERANCE, `wasm ${run.at}: T of the Jacobian`);
-        relNear(kernel.tmmHessian(...kargs).T, exact.T, T_TOLERANCE, `wasm ${run.at}: T of the Hessian`);
-        relNear(kernel.tmmNeedleScan(...kargs, [SIO2], [0.5]).T, exact.T, T_TOLERANCE,
-            `wasm ${run.at}: T of the needle scan`);
-
-        const Tfac = exact.etaS[0] / exact.eta0[0];
-        const jets = [jetConstant(run.n0[0], run.n0[1]), jetConstant(run.ns[0], run.ns[1]), asJets(run.layers)];
-        for (const [name, phase] of [
-            ['phase kernel', kernel.tmmPhaseOne(run.lambda, run.theta, run.code, ...jets)],
-            ['phase Jacobian', kernel.tmmPhaseJacobian(run.lambda, run.theta, run.code, ...jets)],
-        ]) {
-            relNear(Tfac * phase.t.magnitudeSquared, exact.T, T_TOLERANCE, `wasm ${run.at}: |t|² of the ${name}`);
-            near(wrap(phase.t.phaseRad + Math.atan2(exact.t[1], exact.t[0])), 0, 1e-9,
-                `wasm ${run.at}: phase of t from the ${name}`);
+        const exact = airy(run);
+        const { plain, derivatives, phases } = evaluate(kernel, run);
+        near(plain.R, exact.R, R_TOLERANCE, `wasm ${run.at}: R`);
+        relNear(plain.T, exact.T, T_TOLERANCE, `wasm ${run.at}: T`);
+        for (const [name, result] of derivatives) {
+            relNear(result.T, exact.T, T_TOLERANCE, `wasm ${run.at}: T of the ${name}`);
         }
+        checkPhases(phases, exact, `wasm ${run.at}`);
     }
 
     // The batched spectrum and the three growing-stack kernels, over each
     // stack's wavelengths. The growing kernels take the outermost layer as the
     // one being deposited on the rest.
     for (const c of CASES) {
+        const stack = stackOf(c.n0, c.ns, c.layers);
+        const [{ d, ...top }, ...below] = stack.layers;
+        const base = { ...stack, layers: below };
         for (const theta of c.angles) {
-            const exact = pol => c.lambdas.map(lambda => airy(lambda, theta, pol, c.n0, c.ns, c.layers));
+            const exact = pol => c.lambdas.map(lambda => airy({ ...c, lambda, theta, pol }));
             const [s, p] = [exact('s'), exact('p')];
             const at = `${c.name}, ${theta}°`;
-            const nkRows = c.layers.map(({ n }) => c.lambdas.map(() => n));
-            const n0List = c.lambdas.map(() => c.n0), nsList = c.lambdas.map(() => c.ns);
-            const spectrum = kernel.tmmSpectrum(c.lambdas, n0List, nsList, nkRows,
-                c.layers.map(l => l.d), theta);
-            const [top, ...below] = c.layers;
-            const growing = kernel.growingEval(c.lambdas, n0List, nsList, below.map(({ n }) => c.lambdas.map(() => n)),
-                below.map(l => l.d), theta);
-            growing.setTop(c.lambdas.map(() => top.n));
-            const sampled = growing.sample(top.d);
+            const spectrum = kernel.rtaSpectrum(stack, c.lambdas, { angle: theta });
+            const growing = kernel.growingStack(base, c.lambdas, { angle: theta });
+            growing.setTop(top);
+            const sampled = growing.sample(d);
             growing.free();
             // Deposition order: substrate side first, the finished stack last.
-            const reversed = [...c.layers].reverse();
-            const deposited = kernel.depositionSpectra(c.lambdas, n0List, nsList,
-                reversed.map(({ n }) => c.lambdas.map(() => n)), reversed.map(l => l.d), theta);
+            const deposited = kernel.depositionSpectra(stack, c.lambdas, { angle: theta });
             const lastStep = (c.layers.length - 1) * c.lambdas.length;
             c.lambdas.forEach((lambda, i) => {
-                const curve = kernel.monitorCurve(lambda, theta, c.n0, c.ns, below, top.n, [top.d]);
+                const curve = kernel.monitorCurve(base, lambda, { angle: theta, top, thicknesses: [d] });
                 for (const [name, Ts, Tp] of [
                     ['batched spectrum', spectrum.Ts[i], spectrum.Tp[i]],
                     ['growing evaluator', sampled.Ts[i], sampled.Tp[i]],

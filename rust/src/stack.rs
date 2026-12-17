@@ -149,7 +149,18 @@ pub(crate) fn solve(
     let a = Incidence::new(angle_deg);
     let eta0 = admittance(n0, incident_cos_theta(n0, a), pol);
     let substrate = substrate_vector(ns, snell_cos_theta(n0, a, ns), pol);
+    let product = layer_product(wavelength_nm, a, pol, n0, layers);
+    finish(&product, eta0, substrate)
+}
 
+/// Even for a block deep in a stack, `n0` and `a` refer to the original incident medium.
+pub(crate) fn layer_product(
+    wavelength_nm: f64,
+    a: Incidence,
+    pol: Polarization,
+    n0: Complex64,
+    layers: impl Iterator<Item = (Complex64, f64)>,
+) -> Product {
     let mut product = Product::new();
     for (n, d) in layers {
         // Not positive, NaN included: the layer is absent.
@@ -162,7 +173,7 @@ pub(crate) fn solve(
         let rescale = arith::rescale(&mut product.m);
         product.add_scales(excess, rescale);
     }
-    finish(&product, eta0, substrate)
+    product
 }
 
 /// The running product of the layer matrices and everything it was divided by, to restore it

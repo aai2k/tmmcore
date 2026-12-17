@@ -15,7 +15,7 @@ export function writeJet(view, at, jet) {
     }
 }
 
-const readJet = (view, at) => [0, 1, 2, 3].map(order => [view[at + 2 * order], view[at + 2 * order + 1]]);
+export const readJet = (view, at) => [0, 1, 2, 3].map(order => [view[at + 2 * order], view[at + 2 * order + 1]]);
 
 // The 8 doubles of a jet, read term by term, so a term may be any list of two.
 function jetValues(jet) {

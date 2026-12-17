@@ -18,9 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { tmm } from '../src/js/rta.js';
-import { omegaFromLambdaNm } from '../src/js/phase.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { rta, omegaFromLambdaNm, instantiateTmmWasm } from '../src/js/index.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
@@ -43,6 +41,7 @@ function place(values) {
 const jet = re => [re, 0, 0, 0, 0, 0, 0, 0];
 const layers = place(INDICES.flatMap((n, k) => [n, 0, THICK[k]]));
 const thick = place(THICK);
+const incoherent = place([0, 1, 0]);
 const lambdas = place([500, 600]);
 const theta = place([30]);
 const omegas = place([omegaFromLambdaNm(500), omegaFromLambdaNm(600)]);
@@ -80,6 +79,16 @@ const KERNELS = {
         sizes: Array(6).fill(nLam),
         call: out => kernel._tmm_rta_spectrum(lambdas, nLam, theta, 1, n0Pairs, nsPairs, matNK, thick, N, ...out),
     },
+    tmm_rta_spectrum_polarized: {
+        sizes: Array(3).fill(nLam),
+        call: out => kernel._tmm_rta_spectrum_polarized(lambdas, nLam, theta, 1, 1, n0Pairs, nsPairs, matNK,
+            thick, N, ...out),
+    },
+    tmm_rta_spectrum_mixed: {
+        sizes: Array(6).fill(nLam),
+        call: out => kernel._tmm_rta_spectrum_mixed(lambdas, nLam, theta, 1, n0Pairs, nsPairs, matNK,
+            thick, N, incoherent, ...out),
+    },
     tmm_jacobian: {
         sizes: [N, N, N, 3],
         call: out => kernel._tmm_jacobian(550, 30, 0, 1, 0, 1.52, 0, layers, N, ...out),
@@ -111,6 +120,15 @@ const KERNELS = {
     tmm_phase: {
         sizes: [10],
         call: out => kernel._tmm_phase(550, 30, 0, n0Jet, nsJet, layerJets, thick, N, OMEGA, 0, ...out),
+    },
+    tmm_coefficient_jets: {
+        sizes: [33],
+        call: out => kernel._tmm_coefficient_jets(550, 30, 0, n0Jet, nsJet, layerJets, thick, N, OMEGA, 0, ...out),
+    },
+    tmm_coefficient_thickness_jets: {
+        sizes: [33, 16 * N],
+        call: out => kernel._tmm_coefficient_thickness_jets(550, 30, 0, n0Jet, nsJet, layerJets, thick, N,
+            OMEGA, 0, ...out),
     },
     tmm_phase_spectrum: {
         sizes: [10 * nLam],
@@ -162,7 +180,9 @@ for (const [name, entry] of Object.entries(KERNELS)) {
     entry.release?.(status);
 }
 const [R] = read(KERNELS.tmm_jacobian.out[3], 3);
-const reference = tmm(550, 30, 's', [1, 0], [1.52, 0], INDICES.map((n, k) => ({ n: [n, 0], d: THICK[k] })));
+const reference = rta({
+    incident: 1, substrate: 1.52, layers: INDICES.map((n, i) => ({ n, d: THICK[i] })),
+}, 550, { angle: 30, pol: 's' });
 assert.ok(Math.abs(R - reference.R) <= 1e-12, `R after the heap is returned: ${R} against ${reference.R}`);
 
 console.log(`heap exhausted at ${kernel.memory.buffer.byteLength / 2 ** 20} MiB of linear memory`);

@@ -5,9 +5,8 @@
 //! Where the incident medium absorbs, every medium's cos(theta) follows from one
 //! real invariant, Re(n0) sin(theta0). Macleod writes Snell's law and the tilted
 //! admittances for a transparent incident medium, so n0 sin(theta0) is real there
-//! (5th ed., Eq. 2.85 and Eqs. 10.5-10.7), and Essential Macleod takes the
-//! angles of an absorbing incident medium from its real index as well. The
-//! incident wave then falls off along the normal only. Carrying the complex
+//! (5th ed., Eq. 2.85 and Eqs. 10.5-10.7). In an absorbing medium the incident
+//! wave then falls off along the normal only. Carrying the complex
 //! index into the invariant would make the amplitude vary along the interface and
 //! let energy flow sideways inside lossless layers.
 

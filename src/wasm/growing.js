@@ -1,13 +1,11 @@
 /**
  * growing.js : a growing top layer on a WebAssembly instance: the monitoring
  * curve of one layer, the spectra after each deposited layer, and a growing
- * stack over a wavelength grid, with the forms of 0.4 that run them. The
- * JavaScript ports of the same kernels are in src/js/growing.js.
+ * stack over a wavelength grid. The JavaScript ports of the same kernels
+ * are in src/js/growing.js.
  */
 
-import { checkLayerKeys, isNumbers } from '../js/stack.js';
-import { warnOnce } from '../js/deprecated.js';
-import { onGrid, named, PAIRS, writePairLayers } from './memory.js';
+import { onGrid, named, STACK, writeStackLayers } from './memory.js';
 
 const GROWING_KEYS = ['Rs', 'Ts', 'Rp', 'Tp', 'Rrs', 'Rrp'];
 
@@ -17,28 +15,14 @@ export const growingMethods = {
 
     /** True: every build since 0.5.0 carries the persistent growing-layer evaluator. */
     hasGrowingEval() { return true; },
-
-    /**
-     * Deprecated, removed in 0.6.0: use growingStack(stack, wavelengths,
-     * { angle }). The arguments of depositionSpectra in 0.4, with layerNK and
-     * thick the finished stack, the layer facing the incident medium first.
-     * Returns the handle of growingStackWasm, whose setTop takes the growing
-     * layer's ñ per wavelength as [re, im].
-     */
-    growingEval(lambdas, n0List, nsList, layerNK, thick, theta_deg) {
-        warnOnce('growingEval', 'growingStack');
-        return growingStackWasm(this, { lambdas, n0List, nsList, layerNK, thick, theta_deg: [Number(theta_deg)] },
-            PAIRS);
-    },
 };
 
 /**
  * The monitoring curve at one wavelength, as monitorCurveKernel: { Rs, Ts, Rp,
- * Tp, Rrs, Rrp }, one value per sample thickness. The finished layers `base`,
- * outermost first, are written by `writeLayers` (memory.js) and their keys are
- * checked by the caller; the media and the growing layer `top` are [re, im].
+ * Tp, Rrs, Rrp }, one value per sample thickness. The checked layers in
+ * `base` run outermost first. The media and growing layer `top` are [re, im].
  */
-export function monitorCurveWasm(wasm, { lambda_nm, theta_deg, n0, ns, base, top, thicknesses }, writeLayers) {
+export function monitorCurveWasm(wasm, { lambda_nm, theta_deg, n0, ns, base, top, thicknesses }) {
     const NB = base.length;
     const nD = thicknesses.length;
     // arena: base[3NB] | d[nD] | Rs,Ts,Rp,Tp,Rrs,Rrp [6·nD]
@@ -46,7 +30,7 @@ export function monitorCurveWasm(wasm, { lambda_nm, theta_deg, n0, ns, base, top
     const need = oOut + 6 * nD;
     const ptr = wasm._scratch(need);
     const buf = wasm._view(ptr, need);
-    writeLayers(buf, base);
+    writeStackLayers(buf, base);
     for (let k = 0; k < nD; k++) buf[oD + k] = thicknesses[k];
     const P = (off) => ptr + off * 8;
     const outs = GROWING_KEYS.map((_, q) => oOut + q * nD);
@@ -60,12 +44,11 @@ export function monitorCurveWasm(wasm, { lambda_nm, theta_deg, n0, ns, base, top
 /**
  * The coated surface after each deposited layer, as depositionSpectraKernel:
  * { Rs, Ts, Rp, Tp, Rrs, Rrp }, each N × nLam, step-major. The layers arrive
- * in deposition order, first deposited first. `indices` says how the grid
- * holds its indices (memory.js), PAIRS or STACK.
+ * in deposition order, first deposited first.
  */
-export function depositionSpectraWasm(wasm, grid, indices) {
+export function depositionSpectraWasm(wasm, grid) {
     const size = grid.thick.length * grid.lambdas.length;
-    return onGrid(wasm, grid, indices, ({ lead, out, read }) => {
+    return onGrid(wasm, grid, STACK, ({ lead, out, read }) => {
         const outs = GROWING_KEYS.map(() => out(size));
         if (!wasm._tmm_deposition_spectra(...lead(), ...outs)) {
             // The outputs were never written; returning them would hand the
@@ -87,16 +70,15 @@ const growingStackFinalizer = typeof FinalizationRegistry !== 'undefined'
 
 /**
  * A growing top layer over the grid, as growingStackKernel: the finished
- * stack, outermost first, is folded once and kept in kernel memory. `indices`
- * says how the grid holds its indices (memory.js), PAIRS or STACK.
+ * stack, outermost first, is folded once and kept in kernel memory.
  * setTop(ngList) declares the growing layer's ñ per wavelength as [re, im];
  * sample(d, out?) returns { Rs, Ts, Rp, Tp, Rrs, Rrp }, each
  * Float64Array(nLam), written into `out` when given; free() releases the
  * kernel memory.
  */
-export function growingStackWasm(wasm, grid, indices) {
+export function growingStackWasm(wasm, grid) {
     const nLam = grid.lambdas.length;
-    const handlePtr = onGrid(wasm, grid, indices, ({ lead }) => wasm._tmm_growing_stack_create(...lead()));
+    const handlePtr = onGrid(wasm, grid, STACK, ({ lead }) => wasm._tmm_growing_stack_create(...lead()));
     if (!handlePtr) throw new Error('tmmWasm: growing-stack state allocation failed');
 
     const handle = {
@@ -134,43 +116,4 @@ export function growingStackWasm(wasm, grid, indices) {
     };
     growingStackFinalizer?.register(handle, { wasm, ptr: handlePtr }, handle);
     return handle;
-}
-
-// monitorCurve with its arguments of 0.4: the media and the growing layer as
-// [re, im], the finished layers as { n: [re, im], d }, outermost first.
-function monitorCurveOld(wasm, [lambda_nm, theta_deg, n0, ns, baseLayers, ngNK, dArr]) {
-    checkLayerKeys(baseLayers, 'n', 'd');
-    return monitorCurveWasm(wasm,
-        { lambda_nm, theta_deg, n0, ns, base: baseLayers, top: ngNK, thicknesses: dArr }, writePairLayers);
-}
-
-// depositionSpectra with its arguments of 0.4: the lists of the grid one by
-// one, each ñ as [re, im], the layers in deposition order, and one angle.
-function depositionSpectraOld(wasm, [lambdas, n0List, nsList, layerNK, thick, theta_deg]) {
-    const grid = { lambdas, n0List, nsList, layerNK, thick, theta_deg: [Number(theta_deg)] };
-    return depositionSpectraWasm(wasm, grid, PAIRS);
-}
-
-/**
- * monitorCurve and depositionSpectra of an instance, built on its calls of
- * 0.5, `calls`. Through 0.5.x each also takes its arguments of 0.4, told apart
- * by the first: a wavelength or a list of them in 0.4, and anything else read
- * as the stack of 0.5, which refuses what is not one. The 0.4 form prints one
- * warning on its first use.
- */
-export function growingCalls(wasm, calls) {
-    return {
-        monitorCurve(stack, wavelength, options = {}) {
-            if (typeof stack !== 'number') return calls.monitorCurve(stack, wavelength, options);
-            warnOnce('monitorCurve(lambda_nm, theta_deg, n0, ns, baseLayers, ngNK, dArr)',
-                'monitorCurve(stack, wavelength, { angle, top, thicknesses })');
-            return monitorCurveOld(wasm, arguments);
-        },
-        depositionSpectra(stack, wavelengths, options = {}) {
-            if (!isNumbers(stack, stack?.length)) return calls.depositionSpectra(stack, wavelengths, options);
-            warnOnce('depositionSpectra(lambdas, n0List, nsList, layerNK, thick, theta_deg)',
-                'depositionSpectra(stack, wavelengths, { angle })');
-            return depositionSpectraOld(wasm, arguments);
-        },
-    };
 }

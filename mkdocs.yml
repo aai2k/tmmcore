@@ -33,7 +33,8 @@ theme:
     - search.suggest
     - search.highlight
     - toc.follow
-    - toc.integrate
+    - navigation.sections
+    - navigation.indexes
 
 markdown_extensions:
   - abbr
@@ -84,19 +85,28 @@ plugins:
 
 nav:
   - Home: index.md
-  - Getting started: getting-started.md
   - API reference: api.md
-  - Python: python.md
-  - Rust: rust.md
-  - Python examples:
-      - python-examples/01_quarter_wave.py
-      - python-examples/02_ar_spectrum.py
-      - python-examples/03_v_coat.py
-      - python-examples/04_bbar_optimize.py
-      - python-examples/05_silver_mirror.py
-      - python-examples/06_tilted_filter.py
-      - python-examples/07_monitoring.py
-      - python-examples/08_thickness_errors.py
-  - JavaScript examples: examples.md
-  - Validation: validation.md
-  - Comparison with other packages: comparison.md
+  - JavaScript:
+      - Guide: getting-started.md
+      - Examples: examples.md
+  - Python:
+      - Guide: python.md
+      - Examples:
+          - python-examples.md
+          - Quarter-wave layer: python-examples/01_quarter_wave.py
+          - Antireflection spectrum: python-examples/02_ar_spectrum.py
+          - Laser window: python-examples/03_v_coat.py
+          - Broadband optimization: python-examples/04_bbar_optimize.py
+          - Silver mirror: python-examples/05_silver_mirror.py
+          - Tilted filter: python-examples/06_tilted_filter.py
+          - Monitoring: python-examples/07_monitoring.py
+          - Thickness errors: python-examples/08_thickness_errors.py
+  - Rust:
+      - Guide: rust.md
+      - Examples: rust-examples.md
+  - C:
+      - Guide: c.md
+      - Examples: c-examples.md
+  - Results:
+      - Accuracy checks: validation.md
+      - Package comparison: comparison.md

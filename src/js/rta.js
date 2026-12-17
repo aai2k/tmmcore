@@ -8,7 +8,8 @@ import {
     incidentCosTheta, layerLogScale, layerAdmittance, layerMatrix, substrateVector, transmittedFlux,
     layerAbsorptance,
 } from './primitives.js';
-import { checkLayerKeys, pointArgs } from './stack.js';
+import { checkLayerKeys, thetaAt, layersAt } from './stack.js';
+import { mixedPower } from './incoherent.js';
 
 // ── Core TMM for one wavelength ───────────────────────────────────────────────
 
@@ -23,13 +24,30 @@ import { checkLayerKeys, pointArgs } from './stack.js';
  */
 export function tmm(lambda_nm, theta_deg, pol, n0, ns, layers) {
     checkLayerKeys(layers, 'n', 'd');
-    const { sinTheta0, cosTheta0 } = incidence(theta_deg);
+    return rtaKernel(lambda_nm, theta_deg, pol, { n0, ns, layers });
+}
 
-    // Admittance of incident medium
-    const eta0 = layerAdmittance(n0, incidentCosTheta(n0, sinTheta0, cosTheta0), pol);
+/** Power for a checked stack. Only the first block's reflection interferes with the incident wave. */
+export function rtaKernel(lambda_nm, theta_deg, pol, stack) {
+    const { sinTheta0, cosTheta0 } = incidence(theta_deg);
+    const ray = { lambda_nm, pol, n0: stack.n0, sinTheta0, cosTheta0 };
+    const { R, T, eta0, r } = stack.incoherent
+        ? mixedPower(ray, stack, coherentBlock)
+        : coherentBlock(ray, stack.n0, stack.ns, stack.layers);
+    const A = Math.max(0, layerAbsorptance(R, T, eta0, r));
+    return { R, T, A };
+}
+
+// Each block, even on a reverse pass, shares the original stack's real
+// transverse wavevector Re(n0) sinθ0 (Macleod 5th ed., p. 339, Eq. 9.5).
+function coherentBlock({ lambda_nm, pol, n0, sinTheta0, cosTheta0 }, incident, ns, layers, cosExit) {
+    const cosIncident = incident === n0
+        ? incidentCosTheta(n0, sinTheta0, cosTheta0)
+        : snellCosTheta(n0, sinTheta0, incident, cosTheta0);
+    const eta0 = layerAdmittance(incident, cosIncident, pol);
 
     // [1, ηs], or [0, 1] at the substrate's critical angle in p
-    const substrate = substrateVector(ns, snellCosTheta(n0, sinTheta0, ns, cosTheta0), pol);
+    const substrate = substrateVector(ns, cosExit ?? snellCosTheta(n0, sinTheta0, ns, cosTheta0), pol);
 
     // Build total transfer matrix M = M1 × M2 × ... × MN
     let M = [[  [1, 0], [0, 0]  ], [  [0, 0], [1, 0]  ]]; // identity
@@ -59,12 +77,25 @@ export function tmm(lambda_nm, theta_deg, pol, n0, ns, layers) {
     // T = Re(etaS) / Re(eta0) * |t|²
     const T = Math.max(0, transmittedFlux(substrate) / creal(eta0) * cabs2(t) * Math.exp(-2 * logScale));
 
-    const A = Math.max(0, layerAbsorptance(R, T, eta0, r));
-
-    return { R, T, A };
+    return { R, T, eta0, r };
 }
 
 // ── Over a wavelength grid ───────────────────────────────────────────────────
+
+const stackAt = (grid, i) => ({
+    n0: grid.n0List[i], ns: grid.nsList[i], layers: layersAt(grid, i), incoherent: grid.incoherent,
+});
+
+/** R, T and A for one polarization, with one solve per wavelength. */
+export function rtaSpectrumPolarizedKernel(grid, pol) {
+    const nLam = grid.lambdas.length;
+    const R = new Float64Array(nLam), T = new Float64Array(nLam), A = new Float64Array(nLam);
+    for (let i = 0; i < nLam; i++) {
+        const point = rtaKernel(grid.lambdas[i], thetaAt(grid.theta_deg, i), pol, stackAt(grid, i));
+        R[i] = point.R; T[i] = point.T; A[i] = point.A;
+    }
+    return { R, T, A };
+}
 
 /** R, T and A in s and p at every wavelength: { Rs, Ts, As, Rp, Tp, Ap }. */
 export function rtaSpectrumKernel(grid) {
@@ -72,8 +103,11 @@ export function rtaSpectrumKernel(grid) {
     const out = {};
     for (const key of ['Rs', 'Ts', 'As', 'Rp', 'Tp', 'Ap']) out[key] = new Float64Array(nLam);
     for (let i = 0; i < nLam; i++) {
-        const s = tmm(...pointArgs(grid, 's', i));
-        const p = tmm(...pointArgs(grid, 'p', i));
+        const theta = thetaAt(grid.theta_deg, i);
+        const stack = stackAt(grid, i);
+        const s = rtaKernel(grid.lambdas[i], theta, 's', stack);
+        // At zero incidence both admittances are n (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7).
+        const p = theta === 0 ? s : rtaKernel(grid.lambdas[i], theta, 'p', stack);
         out.Rs[i] = s.R; out.Ts[i] = s.T; out.As[i] = s.A;
         out.Rp[i] = p.R; out.Tp[i] = p.T; out.Ap[i] = p.A;
     }

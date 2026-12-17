@@ -1,6 +1,8 @@
 # API reference
 
-tmmcore has the same calls in JavaScript, Python, C and Rust. The R/T, derivative, needle, phase and monitoring calls take a stack, a wavelength in nm or, in a grid call, a list of them, and options. The grid calls are `depositionSpectra`, `growingStack` and the calls whose names end in `Spectrum`, `_spectrum` in Python, C and Rust. Each call below has a tab for each language; choosing a language in one tab switches every tab on the page.
+The first example uses the same two films on glass in JavaScript, Python, C and Rust. WebAssembly has the JavaScript interface. Choose a language on any tab to switch all the examples on this page.
+
+Pass one wavelength in nm for a point calculation, or an array of wavelengths for a spectrum. A spectrum call handles the whole band. Use [`rtaSpectrum`](#rtaspectrum) for both polarizations, [`rtaSpectrumPolarized`](#rtaspectrumpolarized) for just s or p, and [`rtaSpectrumMixed`](#incoherent-layers) for a stack with thick layers.
 
 === "JavaScript"
 
@@ -61,21 +63,25 @@ tmmcore has the same calls in JavaScript, Python, C and Rust. The R/T, derivativ
 === "Rust"
 
     ```rust
-    --8<-- "rust/examples/quarter_wave.rs"
+    --8<-- "rust/examples/band.rs"
     ```
 
 | JavaScript | Python | C | Rust | Returns |
 |---|---|---|---|---|
 | [`rta`, `rtaSpectrum`](#r-t-and-a) | `rta`, `rta_spectrum` | `tmm_rta`, `tmm_rta_spectrum` | `rta`, `rta_spectrum` | R, T and A |
+| [`rtaSpectrumPolarized`](#rtaspectrumpolarized) | `rta_spectrum_polarized` | `tmm_rta_spectrum_polarized` | `rta_spectrum_polarized` | R, T and A for just s or p |
+| [`rtaMixed`, `rtaSpectrumMixed`](#incoherent-layers) | `rta_mixed`, `rta_spectrum_mixed` | `tmm_rta_mixed`, `tmm_rta_spectrum_mixed` | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with incoherent layers |
 | [`jacobian`, `jacobianSpectrum`](#thickness-derivatives) | `jacobian`, `jacobian_spectrum` | `tmm_jacobian`, `tmm_jacobian_spectrum` | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
 | [`hessian`, `hessianSpectrum`](#thickness-derivatives) | `hessian`, `hessian_spectrum` | `tmm_hessian`, `tmm_hessian_spectrum` | `hessian`, `hessian_spectrum` | the same, and the second derivatives |
 | [`needleScan`, `needleScanSpectrum`](#needle-scan) | `needle_scan`, `needle_scan_spectrum` | `tmm_needle_scan`, `tmm_needle_scan_spectrum` | `needle_scan`, `needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |
 | [`phase`, `phaseSpectrum`](#phase-gd-gdd-and-tod) | `phase`, `phase_spectrum` | `tmm_phase`, `tmm_phase_spectrum` | `phase`, `phase_spectrum` | phase, GD, GDD and TOD of r and t |
 | [`phaseJacobian`, `phaseJacobianSpectrum`](#phase-gd-gdd-and-tod) | `phase_jacobian`, `phase_jacobian_spectrum` | `tmm_phase_jacobian`, `tmm_phase_jacobian_spectrum` | `phase_jacobian`, `phase_jacobian_spectrum` | the same, and their thickness derivatives |
+| [`coefficientJets`, `coefficientThicknessJets`](#coefficient-jets) | `coefficient_jets`, `coefficient_thickness_jets` | `tmm_coefficient_jets`, `tmm_coefficient_thickness_jets` | `coefficient_jets`, `coefficient_thickness_jets` | Complex r and t jets and optional thickness derivatives |
+| [`coefficientPhaseDispersion`, `coefficientPhaseThicknessDerivatives`](#coefficient-jets) | `coefficient_phase_dispersion`, `coefficient_phase_thickness_derivatives` | `tmm_coefficient_phase_dispersion`, `tmm_coefficient_phase_thickness_derivatives` | `coefficient_phase_dispersion`, `coefficient_phase_thickness_derivatives` | Phase quantities and thickness derivatives from one coefficient |
 | [`jetConstant` … `jetIsFinite`](#jet-arithmetic) | `jet_constant` … `jet_is_finite` | `tmm_jet_constant` … `tmm_jet_is_finite` | `Jet` methods and operators | Taylor-jet arithmetic, which builds the dispersive indices the phase calls take |
 | [`monitorCurve`, `depositionSpectra`, `growingStack`](#monitoring-and-deposition) | `monitor_curve`, `deposition_spectra`, `growing_stack` | `tmm_monitor_curve`, `tmm_deposition_spectra`, `tmm_growing_stack_create` | `monitor_curve`, `deposition_spectra`, `growing_stack` | R and T in s and p while the layers are deposited |
 
-In JavaScript the calls also run on a [WebAssembly instance](#webassembly). [Python](python.md) covers installing the package and what is particular to it, and [C](#c) building the kernel into a program. The sign and phase conventions are in [Getting started](getting-started.md#conventions).
+For setup instructions, see the guides for [JavaScript and WebAssembly](getting-started.md), [Python](python.md), [Rust](rust.md) and [C](c.md).
 
 ## Arguments
 
@@ -131,7 +137,7 @@ In the phase calls an index is a number, which is a constant index with no dispe
 |---|---|---|
 | `angle` | Angle of incidence in degrees from the normal, 0 when left out. A grid call also takes one angle per wavelength. | `theta_deg`; in a grid call `nTheta` of them, 1 or `nLam` |
 | `sine` | Phase calls only, in place of `angle`: the sine of the angle of incidence as a [jet](#indices-as-jets), one jet per wavelength in a grid call. For [an angle fixed outside the incident medium](#an-angle-fixed-outside-the-incident-medium). | `sinJet`, in a grid call `sinJets`, `nLam` × 8; `NULL` to use the angle |
-| `pol` | In the R/T, derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. In the phase calls `'s'` or `'p'`; it may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
+| `pol` | In the R/T, derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. `rtaSpectrumPolarized` requires `'s'` or `'p'`. In the phase calls use `'s'` or `'p'`. It may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
 | `candidates` | Needle calls only, and required there: the materials that could be inserted, a list of indices, each a number or `{ n, k }` as a medium is. | `candNs`, `nCand` × 2, `[n, k]` of each; in a grid call `candNK`, `nCand` × `nLam` × 2 |
 | `fractions` | Needle calls only: positions inside each layer, as fractions of its thickness from the incident side, where the needle is also tried. None when left out. | `fracs`, `nFrac` of them |
 | `top` | `monitorCurve` only, and required there: the index of the growing layer, a number or `{ n, k }` as a medium is. | `ng_re`, `ng_im` |
@@ -177,11 +183,13 @@ Each call below gives the layout of what it returns. `N`, where a result has it,
 
 === "C"
 
-    The calls do not check their arguments, so each count has to match its array. A call that cannot allocate its working memory writes NaN to its outputs; `tmm_deposition_spectra` returns 0 instead, and `tmm_growing_stack_create` returns `NULL`.
+    Each count must match its array. The mixed power calls check flag values, but C cannot check buffer lengths. A call that cannot allocate its working memory writes NaN to its outputs; `tmm_deposition_spectra` returns 0 instead, and `tmm_growing_stack_create` returns `NULL`.
 
 ## R, T and A
 
 ### `rta`
+
+For a thick plate, see [Incoherent layers](#incoherent-layers).
 
 === "JavaScript"
 
@@ -215,13 +223,13 @@ Each call below gives the layout of what it returns. `N`, where a result has it,
 
 **Returns** `R`, `T` and `A`: reflectance, transmittance into the substrate, and the absorptance of the layers, each a fraction of the incident irradiance.
 
-$A$ is the net irradiance entering the front of the stack less the irradiance leaving it into the substrate (Macleod, Eq. 2.120), so it is what the layers absorb. With a transparent incident medium $R + T + A = 1$ by construction, so the sum is no check on the calculation.
+$A$ is the net irradiance entering the front of the stack less the irradiance leaving it into the substrate (Macleod, Eq. 2.120), so it is what the layers absorb. For a passive coherent stack in a transparent incident medium, $R + T + A = 1$ to rounding. This identity alone cannot establish the accuracy of R and T.
 
-With an absorbing incident medium they do not sum to one. The incident and reflected waves interfere in the irradiance of the incident medium, and
+With an absorbing incident medium they need not sum to one. The incident and reflected waves interfere in the irradiance of the incident medium, and
 
 $$R + T + A = 1 + 2\,\frac{\mathrm{Im}\,\eta_0}{\mathrm{Re}\,\eta_0}\,\mathrm{Im}(r)$$
 
-in tmmcore's sign convention. $T$ can then exceed one: Macleod finds $T = 1 + k_0^2/n_0^2$ for a surface whose admittance is the complex conjugate of the incident one (Eq. 2.84). See [Validation](validation.md#an-absorbing-incident-medium).
+in tmmcore's sign convention. $T$ can then exceed one: Macleod finds $T = 1 + k_0^2/n_0^2$ for a surface whose admittance is the complex conjugate of the incident one (Eq. 2.84). See [Accuracy checks](validation.md#an-absorbing-incident-medium).
 
 ### `rtaSpectrum`
 
@@ -262,9 +270,128 @@ R, T and A over a wavelength grid, s and p in one pass.
 
 **Returns** `R`, `T` and `A` for the `pol` asked, and the s and p values they come from: `Rs`, `Ts`, `As`, `Rp`, `Tp` and `Ap`.
 
+### `rtaSpectrumPolarized`
+
+For a coherent stack, compute just one linear polarization over the whole band. Specify s or p even at normal incidence. The result contains three arrays in wavelength order. For natural light or both polarizations, use [`rtaSpectrum`](#rtaspectrum).
+
+=== "JavaScript"
+
+    ```js
+    import { rtaSpectrumPolarized } from 'tmmcore';
+
+    const { R, T, A } = rtaSpectrumPolarized(stack, wavelengths, { angle: 45, pol: 'p' });
+    ```
+
+    A WebAssembly instance exposes the same method.
+
+=== "Python"
+
+    ```python
+    result = tmmcore.rta_spectrum_polarized(stack, wavelengths, angle=45, pol="p")
+    R, T, A = result["R"], result["T"], result["A"]
+    ```
+
+=== "C"
+
+    ```c
+    void tmm_rta_spectrum_polarized(const double *lambdas, int nLam,
+                                    const double *theta_deg, int nTheta, int pol,
+                                    const double *n0arr, const double *nsarr,
+                                    const double *matNK, const double *thick, int N,
+                                    double *outR, double *outT, double *outA);
+    ```
+
+    Set `pol` to 0 for s or 1 for p. Allocate `nLam` doubles per output.
+
+=== "Rust"
+
+    ```rust
+    let p = rta_spectrum_polarized(&stack, &wavelengths, angle, Polarization::P)?;
+    ```
+
+    The [complete example](https://github.com/aai2k/tmmcore/blob/main/rust/examples/band.rs) builds a `SpectralStack` with `GridValues` indices and sets `angle` to `GridValues::Constant(45.0)`. The returned `PolarizedSpectrum` contains `reflectance`, `transmittance` and `absorptance`.
+
+### Incoherent layers
+
+Use a mixed stack when light returning from a back face reaches the detector but its interference fringes are unresolved. Put the glass in the layer list, with its thickness in nm. The medium after the last coating is the `substrate`.
+
+The point and spectrum calls take the same mask. Supply one flag per layer, starting at the illuminated face. Mark each thick layer `true` and leave the thin films coherent. A mask of all `false` gives the ordinary coherent result.
+
+=== "JavaScript"
+
+    ```js
+    import { rtaMixed, rtaSpectrumMixed } from 'tmmcore';
+
+    const plate = { incident: 1, substrate: 1,
+        layers: [{ n: 1.38, d: 99.64 }, { n: 1.52, d: 1e6 }] };
+    const mask = [false, true];
+    const point = rtaMixed(plate, mask, 550, { angle: 45 });
+    const grid = rtaSpectrumMixed(plate, mask, [450, 550, 650], { angle: 45 });
+    ```
+
+    Both calls are also available on the WebAssembly instance. Alternatively, mark the glass layer with `incoherent: true` and call `rta` or `rtaSpectrum` without a mask.
+
+=== "Python"
+
+    ```python
+    import tmmcore
+
+    plate = {"incident": 1, "substrate": 1,
+             "layers": [{"n": 1.38, "d": 99.64}, {"n": 1.52, "d": 1e6}]}
+    mask = [False, True]
+    point = tmmcore.rta_mixed(plate, mask, 550, angle=45)
+    grid = tmmcore.rta_spectrum_mixed(plate, mask, [450, 550, 650], angle=45)
+    ```
+
+    Alternatively, set `"incoherent": True` on the glass layer and call `rta` or `rta_spectrum` without a mask.
+
+=== "C"
+
+    The mixed functions add one argument after the layer count `N`. Pass `N` doubles, `0.0` for a film and `1.0` for a thick layer. A null mask treats every layer as coherent. Other flag values produce NaN.
+
+    ```c
+    void tmm_rta_mixed(double lambda_nm, double theta_deg, int pol,
+                       double n0_re, double n0_im, double ns_re, double ns_im,
+                       const double *layers, int N, const double *incoherent,
+                       double *out);
+
+    void tmm_rta_spectrum_mixed(const double *lambdas, int nLam,
+                                const double *theta_deg, int nTheta,
+                                const double *n0arr, const double *nsarr,
+                                const double *matNK, const double *thick, int N,
+                                const double *incoherent,
+                                double *outRs, double *outTs, double *outAs,
+                                double *outRp, double *outTp, double *outAp);
+    ```
+
+    See the [complete C example](c-examples.md#a-coated-plate-with-a-bare-back-face).
+
+=== "Rust"
+
+    Use `rta_mixed(&stack, &mask, wavelength_nm, options)` or `rta_spectrum_mixed(&stack, &mask, wavelengths_nm, options)`. The mask is a slice of `bool`. A length mismatch returns `TmmError::GridLength`.
+
+    ```rust
+    let mask = [false, true];
+    let point = rta_mixed(&plate, &mask, 550.0, options)?;
+    ```
+
+    The [Rust example](rust-examples.md#a-coated-plate-at-45) builds a spectral stack with both faces coated.
+
+**Results** have the same fields as the corresponding coherent calls. The kernel sums the returns in s and p separately, then averages for natural light. Each coherent group retains phase internally. The single-pass loss uses the imaginary part of the normal wavevector, including at oblique incidence. At or beyond total internal reflection a lossless incoherent layer passes no normal power.
+
+With an absorbing incident medium, only the reflection from the first coherent group interferes with the incident beam. The correction to the incident power uses that group’s amplitude.
+
+Use either a mask or flags on the layers. Only power calls support incoherent layers. For the single-polarization spectrum, phase, derivatives, needle scans and monitoring, supply a coherent stack. Partial coherence and wedged plates are outside this model. The sum assumes that power decreases on each round trip. It cannot describe lasing or saturation. Absorptance is clamped at zero.
+
+!!! note "When to keep a gap coherent"
+
+    A layer is incoherent only if the measurement averages out its round-trip phase. Thickness alone does not guarantee this. Keep a gap coherent for evanescent coupling near total internal reflection. Treating a weakly absorbing gap there as independent beams can give an unphysical sum of R and T above one.
+
+See Macleod, *Thin-Film Optical Filters*, 5th ed., §2.14, pp. 60-63, and [Byrnes, Eqs. 25-30](https://arxiv.org/pdf/1603.02720#page=12) for the irradiance sum and the attenuation on one pass.
+
 ## Thickness derivatives
 
-The derivatives come from the same characteristic-matrix product as the spectrum, exactly, not by finite differences. They are the derivatives of what `rta` computes, [opaque layers](#opaque-layers) included, and [Validation](validation.md#derivatives-against-finite-differences) checks them against finite differences.
+For coherent stacks the derivatives come directly from the characteristic-matrix product. They are the derivatives of what `rta` computes, [opaque layers](#opaque-layers) included, and [Accuracy checks](validation.md#derivatives-against-finite-differences) checks them against finite differences.
 
 They line up with the layers as given. A layer of zero thickness keeps its derivative, the rate at which the spectrum moves as that layer starts to grow. A layer of negative or NaN thickness is absent, and its derivatives are zero. With `pol: 'avg'` the derivatives are the mean of the s and p ones.
 
@@ -667,6 +794,69 @@ The phase quantities and their exact derivatives in every layer's thickness.
 
 **Returns** `r` and `t`, each the five values of `phaseSpectrum` and the five derivatives with nLam × N values each.
 
+### Coefficient jets
+
+Use [`phase`](#phase) or [`phaseJacobian`](#phasejacobian) for phase, GD, GDD and TOD. Use a coefficient jet when you need the **complex amplitudes** $r$ and $t$ and their first three frequency derivatives, or want to combine coefficients before calculating phase. The inputs describe a coherent stack at one wavelength, with the same polarization and [material jets](#indices-as-jets) as the phase calls.
+
+=== "JavaScript"
+
+    ```js
+    import { coefficientJets, coefficientThicknessJets,
+             coefficientPhaseDispersion, coefficientPhaseThicknessDerivatives } from 'tmmcore';
+
+    const c = coefficientJets(stack, 550, { angle: 30, pol: 's' });
+    const t = coefficientPhaseDispersion(c.transmission, c.transmissionLogScale);
+    const j = coefficientThicknessJets(stack, 550, { angle: 30, pol: 's' });
+    const dr = coefficientPhaseThicknessDerivatives(j.reflection, j.reflectionThickness);
+    ```
+
+    The same four methods run on a WebAssembly instance. The module also keeps the options-based `tmmCoefficientJets` and `tmmCoefficientThicknessJets` for callers that supply their own `wavelengthJet`.
+
+=== "Python"
+
+    ```python
+    import tmmcore as tmm
+
+    c = tmm.coefficient_jets(stack, 550, angle=30, pol="s")
+    t = tmm.coefficient_phase_dispersion(c["transmission"], c["transmission_log_scale"])
+    j = tmm.coefficient_thickness_jets(stack, 550, angle=30, pol="s")
+    dr = tmm.coefficient_phase_thickness_derivatives(j["reflection"], j["reflection_thickness"])
+    ```
+
+    A jet has four complex entries. The thickness arrays have shape `(N, 4)`.
+
+=== "C"
+
+    The first two calls take the inputs of `tmm_phase`. Each jet uses eight doubles, a real and imaginary pair at each order.
+
+    ```c
+    double c[33], phase[5], thickness[16 * N], dr[5 * N]; /* N > 0 */
+    tmm_coefficient_jets(550, 30, 0, n0jet, nsjet, layerJets, thick, N, omega, NULL, c);
+    tmm_coefficient_phase_dispersion(c + 8, c[16], phase);
+    tmm_coefficient_thickness_jets(550, 30, 0, n0jet, nsjet, layerJets, thick, N,
+                                   omega, NULL, c, thickness);
+    tmm_coefficient_phase_thickness_derivatives(c, thickness, N, dr);
+    ```
+
+    Offsets 0, 8, 16, 17 and 25 in `c` hold $r$, $t$, the scalar log scale, and the incident and substrate admittance jets. `thickness` holds all N reflection jets then all N transmission jets. The phase output follows one side of `tmm_phase`, and `dr` holds five rows of N derivatives in the order of `tmm_phase_jacobian`.
+
+=== "Rust"
+
+    ```rust
+    use tmmcore::{coefficient_jets, coefficient_thickness_jets,
+        coefficient_phase_dispersion, coefficient_phase_thickness_derivatives, Polarization};
+
+    let c = coefficient_jets(550.0, 30.0, Polarization::S, None, &stack)?;
+    let t = coefficient_phase_dispersion(&c.transmission, c.transmission_log_scale);
+    let j = coefficient_thickness_jets(550.0, 30.0, Polarization::S, None, &stack)?;
+    let dr = coefficient_phase_thickness_derivatives(
+        &j.coefficients.reflection, &j.reflection_thickness);
+    ```
+
+    `stack` is a `JetStack`. `None` selects rad/fs. The shorter name `coefficient_phase` also remains available.
+
+The results include the incident and substrate admittance jets. For an [opaque film](#opaque-layers), the transmission jet can carry a real scale factor. Multiply its magnitude by $e^{-\mathrm{transmissionLogScale}}$ or pass that log scale to the phase helper. Reflection uses zero. At an exact amplitude zero the phase is undefined. Check the phase result before using its derivatives.
+
 ### Indices as jets
 
 A jet is a truncated Taylor series in angular frequency, $[f,\ f',\ f''/2!,\ f'''/3!]$, each entry a complex number. An index jet is $[\tilde n,\ d\tilde n/d\omega,\ (d^2\tilde n/d\omega^2)/2,\ (d^3\tilde n/d\omega^3)/6]$.
@@ -991,69 +1181,11 @@ It returns a handle with three calls. One sets the growing layer's index, given 
 
 ## C
 
-The kernel in `src/c` is C99 with no dependency beyond libm; the WebAssembly module and the Python package are built from it. `src/c/tmmcore.h` declares every call on this page.
-
-### Building
-
-Compile `tmm_kernel.c`, which includes the other sources, into a program, or into a shared library:
-
-```bash
-cc -std=c99 -O2 -c src/c/tmm_kernel.c
-cc -std=c99 -O2 -shared -fPIC -o libtmmcore.so src/c/tmm_kernel.c -lm
-```
-
-On Windows the calls are marked `__declspec(dllexport)`, so a DLL built from `tmm_kernel.c` exports them.
-
-### Arrays
-
-- Every value is a `double`, except the counts, `pol` and the results of `tmm_jet_is_finite`, which are `int`.
-- The caller allocates every array, the outputs too, and a call keeps none of them; `tmm_growing_stack_create` copies what it needs.
-- An array of more than one dimension is flat and row-major: `matNK` is `[layer][wavelength][n, k]`, so layer `j` at wavelength `i` starts at `(j * nLam + i) * 2`.
-- A jet is 8 doubles, `[re, im]` of each of $f$, $f'$, $f''/2!$ and $f'''/3!$, and a list of them is laid end to end.
-
-### A complete program
-
-Rs and Rp of the two-layer coating at 45°:
-
-```c
-#include <stdio.h>
-#include "tmmcore.h"
-
-#define NLAM 5
-#define NLAYERS 2
-
-int main(void)
-{
-    const double lambdas[NLAM] = { 450, 500, 550, 600, 650 };
-    const double theta[1] = { 45 };                 /* one angle for the whole grid */
-    const double index[NLAYERS] = { 2.35, 1.46 };
-    const double thick[NLAYERS] = { 58.5, 94.2 };
-    double n0[NLAM * 2], ns[NLAM * 2], matNK[NLAYERS * NLAM * 2];
-    double Rs[NLAM], Ts[NLAM], As[NLAM], Rp[NLAM], Tp[NLAM], Ap[NLAM];
-
-    for (int i = 0; i < NLAM; i++) {
-        n0[2 * i] = 1.0;   n0[2 * i + 1] = 0.0;
-        ns[2 * i] = 1.52;  ns[2 * i + 1] = 0.0;
-        for (int j = 0; j < NLAYERS; j++) {
-            matNK[(j * NLAM + i) * 2] = index[j];
-            matNK[(j * NLAM + i) * 2 + 1] = 0.0;
-        }
-    }
-    tmm_rta_spectrum(lambdas, NLAM, theta, 1, n0, ns, matNK, thick, NLAYERS,
-                     Rs, Ts, As, Rp, Tp, Ap);
-    for (int i = 0; i < NLAM; i++)
-        printf("%.0f nm   Rs %.4f   Rp %.4f\n", lambdas[i], Rs[i], Rp[i]);
-    return 0;
-}
-```
-
-```bash
-cc -std=c99 -O2 -I src/c -o example example.c src/c/tmm_kernel.c -lm
-```
+The [C guide](c.md) covers compiling, linking, array layouts and memory ownership. The [C examples](c-examples.md) include complete programs for a single surface and a glass plate. Each C tab above gives the signature and the output sizes.
 
 ## WebAssembly
 
-The C kernel compiled to WebAssembly, with the same calls as the JavaScript. [Getting started](getting-started.md#turning-on-webassembly) shows how to load it in Node and in a browser.
+WebAssembly exposes the same stack calculations and jet arithmetic as JavaScript. [The JavaScript guide](getting-started.md#turning-on-webassembly) shows how to load it in Node and in a browser.
 
 ```js
 import { instantiateTmmWasm } from 'tmmcore';
@@ -1070,7 +1202,8 @@ An instance is not shared between threads, since there is no shared memory. Each
 
 | Method | |
 |---|---|
-| `rta`, `rtaSpectrum`, `jacobian`, `jacobianSpectrum`, `hessian`, `hessianSpectrum`, `needleScan`, `needleScanSpectrum`, `phase`, `phaseSpectrum`, `phaseJacobian`, `phaseJacobianSpectrum`, `monitorCurve`, `depositionSpectra`, `growingStack` | the calls above, with the same arguments and results |
+| `rta`, `rtaSpectrum`, `rtaSpectrumPolarized`, `rtaMixed`, `rtaSpectrumMixed`, `jacobian`, `jacobianSpectrum`, `hessian`, `hessianSpectrum`, `needleScan`, `needleScanSpectrum`, `phase`, `phaseSpectrum`, `phaseJacobian`, `phaseJacobianSpectrum`, `monitorCurve`, `depositionSpectra`, `growingStack` | the calls above, with the same arguments and results |
+| `coefficientJets`, `coefficientThicknessJets`, `coefficientPhaseDispersion`, `coefficientPhaseThicknessDerivatives` | [coefficient jets](#coefficient-jets) |
 | `jetConstant` … `jetIsFinite`, `wavelengthOmegaJet`, `omegaFromLambdaNm` | the jet arithmetic |
 | `hasHessian()`, `hasPhase()`, `hasPhaseJacobianSpectrum()`, `hasGrowingKernels()`, `hasGrowingEval()` | always `true`: a module missing a kernel is refused when it loads |
 
@@ -1115,9 +1248,18 @@ The derivatives include the factor, so $T$ falls with an opaque layer's thicknes
 
 ## The names of 0.4
 
-0.5.x keeps the JavaScript names of 0.4 with their arguments and results. Each prints one warning on its first call, and 0.6.0 removes them.
+JavaScript and WebAssembly 0.6.0 remove the calls below after warnings in 0.5.x. The replacements work in both 0.5 and 0.6. Keep your import paths and switch to the stack form.
 
-| 0.4, module | 0.4, WebAssembly instance | 0.5 |
+```js
+// Through 0.5.x
+tmm(550, 30, 's', [1, 0], [1.52, 0], [{ n: [2.1, 0.01], d: 60 }]);
+
+// From 0.5.0
+const stack = { incident: 1, substrate: 1.52, layers: [{ n: 2.1, k: 0.01, d: 60 }] };
+rta(stack, 550, { angle: 30, pol: 's' });
+```
+
+| 0.4, module | 0.4, WebAssembly instance | Replacement |
 |---|---|---|
 | `tmm` | `tmmOne` | `rta` |
 | | `tmmSpectrum` | `rtaSpectrum` |
@@ -1130,13 +1272,13 @@ The derivatives include the factor, so $T$ falls with an opaque layer's thicknes
 | | `tmmPhaseJacobianSpectrum` | `phaseJacobianSpectrum` |
 | | `monitorCurve`, `depositionSpectra`, with the arguments of 0.4 | `monitorCurve`, `depositionSpectra` |
 | | `growingEval` | `growingStack` |
-| `tmmCoefficientJets`, `tmmCoefficientThicknessJets`, `coefficientPhaseDispersion`, `coefficientPhaseThicknessDerivatives` | | none |
 
-The one-wavelength names take `(lambda_nm, theta_deg, pol, n0, ns, layers)`, each index as `[re, im]` and the layers as `{ n, d }[]`, or in the phase names `{ nJet, d }[]` with the media as jets; the instance takes `pol` as `0` or `1`. `tmmNeedleScan` takes after them the candidates, each as `[re, im]`, and the fractions. The [0.4.2 API reference](https://github.com/aai2k/tmmcore/blob/0a432b7/docs/api.md) has them in full.
+- Convert `[re, im]` to `{ n: re, k: im }`. The WebAssembly polarization codes 0 and 1 become `'s'` and `'p'`. Put needle candidates and fractions in the options.
+- Pass the stack first to `monitorCurve` and `depositionSpectra`. Reverse the old deposition list so that the layer facing the incident medium comes first.
+- Pass the incident sine as `sine` instead of `sinTheta0Jet` or `sinJets`. The phase calls use rad/fs. Convert material jets if you supplied a different unit through `omega`.
+- Four [coefficient helpers](#coefficient-jets) remain available without warnings. Existing JavaScript code can keep calling `tmmCoefficientJets`, `tmmCoefficientThicknessJets`, `coefficientPhaseDispersion` and `coefficientPhaseThicknessDerivatives`.
 
-The instance's `monitorCurve` and `depositionSpectra` tell the two forms apart by the first argument: a stack in 0.5, a wavelength or a list of them in 0.4. `depositionSpectra` and `growingEval` in 0.4 take the wavelengths, the media and the layers as lists of `[re, im]`; `depositionSpectra` takes the layers in the order they are deposited, the first deposited first, where the 0.5 call takes the stack's order.
-
-The 0.4 phase names take the incident sine as the option `sinTheta0Jet`, and over a grid `sinJets`, where the 0.5 calls take `sine`. The 0.5 calls take no `omega`, which sets the time unit; the 0.4 phase names still do.
+The [0.4.2 API reference](https://github.com/aai2k/tmmcore/blob/0a432b7/docs/api.md) lists the original arguments.
 
 ## Low-level primitives
 

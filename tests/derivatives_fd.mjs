@@ -31,12 +31,12 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {
+    jacobian, hessian, needleScan, phaseJacobian, snellCosTheta, jetConstant, instantiateTmmWasm,
+} from '../src/js/index.js';
 import { tmm } from '../src/js/rta.js';
-import { tmmThicknessJacobian, tmmThicknessHessian, tmmNeedleScan } from '../src/js/derivatives.js';
-import { snellCosTheta } from '../src/js/primitives.js';
-import { tmmPhaseDispersion, tmmPhaseThicknessJacobian } from '../src/js/phase.js';
-import { jetConstant } from '../src/js/jet.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { tmmPhaseDispersion } from '../src/js/phase.js';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -196,11 +196,12 @@ const CASES = [
 ];
 
 // One entry per stack, angle and polarization.
-const RUNS = CASES.flatMap(c => c.angles.flatMap(theta => [['s', 0], ['p', 1]].map(([pol, code]) => ({
-    ...c, theta, pol, code,
+const RUNS = CASES.flatMap(c => c.angles.flatMap(theta => ['s', 'p'].map(pol => ({
+    ...c, theta, pol,
     at: `${c.name} θ=${theta} ${pol}`,
-    args: [c.lambda, theta, pol, c.n0, c.ns, c.layers],
-    kernelArgs: [c.lambda, theta, code, c.n0, c.ns, c.layers],
+    stack: stackOf(c.n0, c.ns, c.layers),
+    options: { angle: theta, pol },
+    needles: { angle: theta, pol, candidates: c.candidates.map(mediumOf), fractions: c.fracs },
 }))));
 
 const plainOf = run => (layers, q) => tmm(run.lambda, run.theta, run.pol, run.n0, run.ns, layers)[q];
@@ -220,7 +221,7 @@ const SECOND_KEYS = [['R', 'd2Rdd'], ['T', 'd2Tdd'], ['A', 'd2Add']];
 
 function checkJacobian(run) {
     const plain = plainOf(run);
-    const jac = tmmThicknessJacobian(...run.args);
+    const jac = jacobian(run.stack, run.lambda, run.options);
     for (const [k, which] of grid(run.layers.length, FIRST_KEYS.length)) {
         const [q, key] = FIRST_KEYS[which];
         const reference = central(h => plain(shifted(run.layers, k, -1, h, 0), q));
@@ -230,7 +231,7 @@ function checkJacobian(run) {
 
 function checkHessian(run) {
     const plain = plainOf(run);
-    const hess = tmmThicknessHessian(...run.args);
+    const hess = hessian(run.stack, run.lambda, run.options);
     const N = run.layers.length;
     for (const [i, j, which] of grid(N, N, SECOND_KEYS.length).filter(([i, j]) => j >= i)) {
         const [q, key] = SECOND_KEYS[which];
@@ -241,7 +242,7 @@ function checkHessian(run) {
 
 function checkNeedles(run) {
     const plain = plainOf(run);
-    const scan = tmmNeedleScan(...run.args, run.candidates, run.fracs);
+    const scan = needleScan(run.stack, run.lambda, run.needles);
     const N = run.layers.length;
     const nc = run.candidates.length;
     for (const [pos, ci, which] of grid(N + 1, nc, 3)) {
@@ -263,8 +264,8 @@ function checkNeedles(run) {
 // that layer made thicker (docs/api.md): the scan and the Jacobian give the
 // same dR, dT and dA there.
 function checkNeedleIdentity(run) {
-    const jac = tmmThicknessJacobian(...run.args);
-    const scan = tmmNeedleScan(...run.args, run.candidates, run.fracs);
+    const jac = jacobian(run.stack, run.lambda, run.options);
+    const scan = needleScan(run.stack, run.lambda, run.needles);
     const N = run.layers.length;
     const ownMaterial = (j, ci) => j >= 0 && j < N
         && run.layers[j].n[0] === run.candidates[ci][0] && run.layers[j].n[1] === run.candidates[ci][1];
@@ -320,10 +321,14 @@ const wrap = angle => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
 // 1064 nm.
 function checkPhase({ name, theta, n0Jet, step, tod, lambda, pol, layers }) {
     const nsJet = jetConstant(1.52);
-    const jacobian = tmmPhaseThicknessJacobian(lambda, theta, pol, n0Jet, nsJet, layers);
+    const stack = {
+        incident: { n: n0Jet }, substrate: { n: nsJet },
+        layers: layers.map(({ nJet, d }) => ({ n: nJet, d })),
+    };
+    const derivatives = phaseJacobian(stack, lambda, { angle: theta, pol });
     const plain = tmmPhaseDispersion(lambda, theta, pol, n0Jet, nsJet, layers);
     for (const side of ['r', 't'].filter(s => plain[s].magnitudeSquared > 0)) {
-        const jac = jacobian[side];
+        const jac = derivatives[side];
         const base = plain[side];
         const coefficientAt = (k, h) => tmmPhaseDispersion(lambda, theta, pol, n0Jet, nsJet,
             layers.map((layer, j) => ({ nJet: layer.nJet, d: layer.d + (j === k ? h : 0) })))[side];
@@ -352,12 +357,13 @@ PHASE_RUNS.forEach(checkPhase);
 // of one run, the quantity being 'R', 'T' or 'A'.
 function portPairs(kernel, run) {
     const N = run.layers.length;
-    const ja = tmmThicknessJacobian(...run.args);
-    const jb = kernel.tmmJacobian(...run.kernelArgs);
-    const ha = tmmThicknessHessian(...run.args);
-    const hb = kernel.tmmHessian(...run.kernelArgs);
-    const na = tmmNeedleScan(...run.args, run.candidates, run.fracs);
-    const nb = kernel.tmmNeedleScan(...run.kernelArgs, run.candidates, run.fracs);
+    const { stack, lambda, options, needles } = run;
+    const ja = jacobian(stack, lambda, options);
+    const jb = kernel.jacobian(stack, lambda, options);
+    const ha = hessian(stack, lambda, options);
+    const hb = kernel.hessian(stack, lambda, options);
+    const na = needleScan(stack, lambda, needles);
+    const nb = kernel.needleScan(stack, lambda, needles);
     const Q = ['dR', 'dT', 'dA'];
     const RTA = ['R', 'T', 'A'];
     return [

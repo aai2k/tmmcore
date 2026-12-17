@@ -8,10 +8,7 @@ and t, their GD, GDD and TOD, Psi and Delta, the reflectance from the
 substrate side, and the admittance loci through the monitoring calls. The
 conventions, the tolerances and the two places that take another reference
 (the reflection delays of the air gap at 30°, and an absorbing incident
-medium) are those of tests/macleod.mjs, which gives the reasons. One thing
-that file checks is left to it: the delays under an absorbing incident
-medium, which it reads from frequency jets. The package does not expose
-them.
+medium) are those of tests/macleod.mjs, which gives the reasons.
 
     python -m unittest discover -s python/tests
 """
@@ -88,6 +85,34 @@ def view(incident, angle, pol, rt, ph):
             "r_phase": np.angle(r_view), "t_phase": ph["t"]["phase_rad"] + np.angle(t_ratio), "delays": None}
 
 
+def macleod_delays_at(stack, wavelength, angle, pol):
+    """Apply the admittance conversion in view() to the frequency jets of r and t.
+
+    Macleod, Thin-Film Optical Filters, 5th ed., Eq. 2.108 (p. 41) and the
+    transmission amplitude on p. 46.
+    """
+    jets = tmmcore.coefficient_jets(stack, wavelength, angle=angle, pol=pol)
+    r, eta0 = jets["reflection"], jets["incident_eta"]
+    a = tmmcore.jet_real_part(eta0)
+    one = tmmcore.jet_constant(1)
+    a_one_plus = tmmcore.jet_multiply(a, tmmcore.jet_add(one, r))
+    eta_one_minus = tmmcore.jet_multiply(eta0, tmmcore.jet_subtract(one, r))
+    denominator = tmmcore.jet_add(a_one_plus, eta_one_minus)
+    reflection = tmmcore.jet_divide(tmmcore.jet_subtract(a_one_plus, eta_one_minus), denominator)
+    numerator_t = tmmcore.jet_scale(tmmcore.jet_multiply(a, jets["transmission"]), 2)
+    transmission = tmmcore.jet_divide(numerator_t, denominator)
+    return {
+        "r": tmmcore.coefficient_phase_dispersion(reflection),
+        "t": tmmcore.coefficient_phase_dispersion(transmission, jets["transmission_log_scale"]),
+    }
+
+
+def absorbing_incident_delays(stack, wavelengths, angle, pol):
+    points = [macleod_delays_at(stack, wavelength, angle, pol) for wavelength in wavelengths]
+    return {side: {key: [point[side][key] for point in points] for key in ("gd", "gdd", "tod")}
+            for side in ("r", "t")}
+
+
 def film_delays(case, scan, pol):
     """Reflection GD, GDD and TOD of one film between identical media (tests/macleod.mjs)."""
     n_outer, n_film, d = case["incident"]["n"][0], case["layers"][0]["n"][0], case["layers"][0]["d"]
@@ -143,9 +168,11 @@ class AgainstEssentialMacleod(unittest.TestCase):
             self.within(wrap(np.degrees(v["r_phase"]) - em["rPhaseDeg"]), 0, DEGREES, f"{where} r phase")
             transmits = np.asarray(em["T"]) > T_PHASE_FLOOR
             self.within(wrap(np.degrees(v["t_phase"]) - em["tPhaseDeg"]), 0, DEGREES, f"{where} t phase", transmits)
-            if v["delays"] is not None:
-                film = film_delays(case, scan, pol) if case["case"] == "frustrated-tir" and angle == 30 else None
-                self.delays(v["delays"], em, film, where)
+            delays = v["delays"]
+            if delays is None:
+                delays = absorbing_incident_delays(stack, wavelengths, angle, pol)
+            film = film_delays(case, scan, pol) if case["case"] == "frustrated-tir" and angle == 30 else None
+            self.delays(delays, em, film, where)
         s, p, em = views["s"], views["p"], scan["s"]
         where = f"{case['case']} {angle}°"
         transmits = np.asarray(em["T"]) > T_PHASE_FLOOR

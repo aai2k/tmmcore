@@ -86,13 +86,24 @@ pub struct JetStack {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CoefficientJets {
     pub reflection: Jet,
-    /// Too large by `exp(transmission_log_scale)` where a layer passed the opaque
-    /// bound, so t keeps its phase and every derivative of it however far `|t|`
-    /// falls: the true `|t|` is `|transmission| exp(-transmission_log_scale)`.
+    /// Scaled amplitude when a layer or the matrix product passes the opaque
+    /// bound. The true `|t|` is `|transmission| exp(-transmission_log_scale)`.
     pub transmission: Jet,
     pub transmission_log_scale: f64,
     pub incident_eta: Jet,
     pub substrate_eta: Jet,
+}
+
+/// Complex coefficient jets and their derivatives per nm of physical thickness.
+/// Each vector has one frequency jet per layer, starting on the incident side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoefficientThicknessJets {
+    pub coefficients: CoefficientJets,
+    /// Derivatives of the reflection amplitude.
+    pub reflection_thickness: Vec<Jet>,
+    /// Derivatives of the transmission amplitude with the same real scale as
+    /// [`CoefficientJets::transmission`]. The scale cancels in the ratio to t.
+    pub transmission_thickness: Vec<Jet>,
 }
 
 /// The phase quantities of one coefficient at one wavelength.
@@ -387,6 +398,18 @@ struct BoundaryCoefficients {
     denominator: Jet,
 }
 
+impl BoundaryCoefficients {
+    fn into_jets(self, p: &Prepared, transmission_log_scale: f64) -> CoefficientJets {
+        CoefficientJets {
+            reflection: self.reflection,
+            transmission: self.transmission,
+            transmission_log_scale,
+            incident_eta: p.incident_eta,
+            substrate_eta: p.substrate_eta,
+        }
+    }
+}
+
 /// `transmission_scale` restores the factor a rescaled matrix gave up: it cancels
 /// from r but not from t.
 fn coefficients_from_matrix(
@@ -507,10 +530,7 @@ pub fn coefficient_jets(
     let mut matrix = JetMat2::identity();
     let mut log_scale = 0.0;
     let mut transmission_log_scale = 0.0;
-    for layer in &stack.layers {
-        if layer.thickness_nm.is_nan() || layer.thickness_nm <= 0.0 {
-            continue;
-        }
+    for layer in stack.layers.iter().filter(|l| l.thickness_nm > 0.0) {
         let cosine = snell_cosine(
             &stack.incident,
             &p.angle.sine,
@@ -528,19 +548,45 @@ pub fn coefficient_jets(
         log_scale += matrix.rescale(MATRIX_RESCALE_THRESHOLD);
         transmission_log_scale += excess;
     }
-    let c = coefficients_from_matrix(
-        &matrix,
-        &p.incident_eta,
-        &p.substrate_eta,
-        (-log_scale).exp(),
-    );
-    Ok(CoefficientJets {
-        reflection: c.reflection,
-        transmission: c.transmission,
-        transmission_log_scale,
-        incident_eta: p.incident_eta,
-        substrate_eta: p.substrate_eta,
-    })
+    // Applying a large product scale to t here could erase its phase.
+    let c = coefficients_from_matrix(&matrix, &p.incident_eta, &p.substrate_eta, 1.0);
+    Ok(c.into_jets(&p, transmission_log_scale + log_scale))
+}
+
+/// Complex division squares its denominator. Rescale extreme amplitudes
+/// and all corresponding derivative jets by the same real divisor.
+fn phase_divisor(value: Complex64) -> f64 {
+    let largest = value.re.abs().max(value.im.abs());
+    if largest > 0.0 && !(1e-100..=1e100).contains(&largest) {
+        largest
+    } else {
+        1.0
+    }
+}
+
+fn conditioned(jet: &Jet, divisor: f64) -> Jet {
+    if divisor == 1.0 {
+        *jet
+    } else {
+        // A subnormal divisor can have an infinite reciprocal.
+        Jet(jet
+            .0
+            .map(|z| Complex64::new(z.re / divisor, z.im / divisor)))
+    }
+}
+
+fn magnitude_squared(value: Complex64, log_scale: f64) -> f64 {
+    let largest = value.re.abs().max(value.im.abs());
+    if log_scale > 0.0 && (largest > 1e100 || log_scale > 350.0) {
+        // Apply the scale before squaring when either factor alone can
+        // overflow or approach the subnormal range (exp(-700)).
+        let norm = (value.re / largest).hypot(value.im / largest);
+        (norm * (largest.ln() - log_scale).exp()).powi(2)
+    } else if log_scale > 0.0 {
+        value.norm_sqr() * (-2.0 * log_scale).exp()
+    } else {
+        value.norm_sqr()
+    }
 }
 
 /// Phase, GD, GDD and TOD read off a coefficient jet.
@@ -551,11 +597,11 @@ pub fn coefficient_jets(
 /// coefficient is exactly zero or not finite, where the phase and every
 /// derivative of it are undefined.
 pub fn coefficient_phase(coefficient: &Jet, log_scale: f64) -> Option<Phase> {
-    let [value, first, second, third] = coefficient.derivatives();
-    let magnitude_squared = value.re * value.re + value.im * value.im;
-    if magnitude_squared == 0.0 || !magnitude_squared.is_finite() {
+    let raw = coefficient.value();
+    if !raw.is_finite() || raw == crate::arith::ZERO {
         return None;
     }
+    let [value, first, second, third] = conditioned(coefficient, phase_divisor(raw)).derivatives();
     let value_jet = Jet::constant(value);
     let ratio = |derivative: Complex64| (Jet::constant(derivative) / value_jet).0[0];
     let first_ratio = ratio(first);
@@ -565,18 +611,14 @@ pub fn coefficient_phase(coefficient: &Jet, log_scale: f64) -> Option<Phase> {
     let first_times_second = first_ratio * second_ratio;
     let cube_first = square_first * first_ratio;
 
-    let phase_rad = -value.im.atan2(value.re);
+    let phase_rad = -raw.im.atan2(raw.re);
     Some(Phase {
         phase_rad,
         phase_deg: phase_rad * 180.0 / PI,
         gd: first_ratio.im,
         gdd: second_ratio.im - square_first.im,
         tod: third_ratio.im - 3.0 * first_times_second.im + 2.0 * cube_first.im,
-        magnitude_squared: if log_scale > 0.0 {
-            magnitude_squared * (-2.0 * log_scale).exp()
-        } else {
-            magnitude_squared
-        },
+        magnitude_squared: magnitude_squared(raw, log_scale),
     })
 }
 
@@ -600,10 +642,16 @@ pub fn phase_dispersion(
 
 // ── Thickness derivatives ────────────────────────────────────────────────────
 
-/// The derivatives of the phase quantities of a coefficient with respect to the
-/// thickness behind each of `thickness_jets`, which are the thickness derivatives
-/// of the coefficient jet, each a frequency jet itself.
-fn phase_thickness_derivatives(coefficient: &Jet, thickness_jets: &[Jet]) -> PhaseDerivatives {
+/// Phase, GD, GDD, TOD and log intensity derivatives per nm of thickness.
+///
+/// Pass the jets for the same coefficient from [`coefficient_thickness_jets`].
+/// The returned vectors follow the order of `thickness_jets`. Check that
+/// [`coefficient_phase`] returns `Some` first. The derivatives are undefined
+/// when the amplitude is zero.
+pub fn coefficient_phase_thickness_derivatives(
+    coefficient: &Jet,
+    thickness_jets: &[Jet],
+) -> PhaseDerivatives {
     let n = thickness_jets.len();
     let mut out = PhaseDerivatives {
         phase_deg: Vec::with_capacity(n),
@@ -612,8 +660,10 @@ fn phase_thickness_derivatives(coefficient: &Jet, thickness_jets: &[Jet]) -> Pha
         tod: Vec::with_capacity(n),
         log_magnitude_squared: Vec::with_capacity(n),
     };
+    let divisor = phase_divisor(coefficient.value());
+    let coefficient = conditioned(coefficient, divisor);
     for jet in thickness_jets {
-        let d = (*jet / *coefficient).derivatives();
+        let d = (conditioned(jet, divisor) / coefficient).derivatives();
         // The imaginary part of d(ln c)/dd is the phase derivative, the real part
         // is d(ln |c|)/dd, so twice it is the relative derivative of |c|^2.
         out.phase_deg.push(-d[0].im * 180.0 / PI);
@@ -625,23 +675,46 @@ fn phase_thickness_derivatives(coefficient: &Jet, thickness_jets: &[Jet]) -> Pha
     out
 }
 
-/// The phase quantities and their exact derivatives with respect to every layer
-/// thickness, for gradient-based dispersion design. Frequency remains the Taylor
-/// variable, so each thickness derivative is a third-order frequency jet.
+/// Complex r and t jets and their exact derivatives with respect to every
+/// layer thickness. Frequency remains the Taylor variable, so each thickness
+/// derivative is a third-order frequency jet.
 ///
-/// Arguments are those of [`phase_dispersion`]. A layer of zero thickness keeps
-/// its slot and its derivative, which is how a layer grows from nothing; a
-/// negative or NaN thickness is left out and has zeros. Each derivative is one
-/// prefix times one suffix product over the whole one, held as a mantissa and a
-/// power of two, so a stack whose products leave the double range still gives
-/// them.
-pub fn phase_thickness_jacobian(
+/// Arguments and units match [`coefficient_jets`]. A layer of zero thickness
+/// keeps its derivative so a candidate layer can grow from zero. Negative or
+/// NaN thicknesses keep their slots with zero derivatives. Prefix and suffix
+/// products carry binary scale factors to avoid overflow in opaque stacks.
+///
+/// # Example
+///
+/// ```
+/// use tmmcore::{Complex64, Jet, JetLayer, JetStack, Polarization, TmmError,
+///     coefficient_thickness_jets, coefficient_phase_dispersion,
+///     coefficient_phase_thickness_derivatives};
+///
+/// # fn main() -> Result<(), TmmError> {
+/// let index = |n| Jet::constant(Complex64::new(n, 0.0));
+/// let stack = JetStack {
+///     incident: index(1.0),
+///     substrate: index(1.52),
+///     layers: vec![JetLayer { index: index(1.38), thickness_nm: 100.0 }],
+///     incident_sine: None,
+/// };
+/// let jets = coefficient_thickness_jets(550.0, 30.0, Polarization::S, None, &stack)?;
+/// let t = &jets.coefficients.transmission;
+/// if let Some(phase) = coefficient_phase_dispersion(t, jets.coefficients.transmission_log_scale) {
+///     let d = coefficient_phase_thickness_derivatives(t, &jets.transmission_thickness);
+///     println!("GD = {} fs, dGD/dd = {} fs/nm", phase.gd, d.gd[0]);
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub fn coefficient_thickness_jets(
     wavelength_nm: f64,
     angle_deg: f64,
     pol: Polarization,
     omega: Option<f64>,
     stack: &JetStack,
-) -> Result<PhaseJacobian, TmmError> {
+) -> Result<CoefficientThicknessJets, TmmError> {
     let p = prepare(wavelength_nm, angle_deg, pol, omega, stack)?;
     let count = stack.layers.len();
 
@@ -694,11 +767,20 @@ pub fn phase_thickness_jacobian(
     }
 
     let total_exp = prefix_exp[count];
+    // Keep t and dt on the same scale. Only apply a product scale directly
+    // within the range of the ordinary coefficient calculation.
+    let log_scale = f64::from(total_exp) * std::f64::consts::LN_2;
+    let transmission_scale = if log_scale > MATRIX_RESCALE_THRESHOLD.ln() {
+        transmission_log_scale += log_scale;
+        1.0
+    } else {
+        pow2(-total_exp)
+    };
     let base = coefficients_from_matrix(
         &prefix[count],
         &p.incident_eta,
         &p.substrate_eta,
-        pow2(-total_exp),
+        transmission_scale,
     );
     let mut reflection_thickness = Vec::with_capacity(count);
     let mut transmission_thickness = Vec::with_capacity(count);
@@ -713,18 +795,37 @@ pub fn phase_thickness_jacobian(
         transmission_thickness.push(dt);
     }
 
+    Ok(CoefficientThicknessJets {
+        coefficients: base.into_jets(&p, transmission_log_scale),
+        reflection_thickness,
+        transmission_thickness,
+    })
+}
+
+/// Phase quantities and their exact derivatives with respect to every layer
+/// thickness. Arguments and units match [`phase_dispersion`]. Layer slots
+/// follow [`coefficient_thickness_jets`], including zero-thickness candidates.
+pub fn phase_thickness_jacobian(
+    wavelength_nm: f64,
+    angle_deg: f64,
+    pol: Polarization,
+    omega: Option<f64>,
+    stack: &JetStack,
+) -> Result<PhaseJacobian, TmmError> {
+    let jets = coefficient_thickness_jets(wavelength_nm, angle_deg, pol, omega, stack)?;
+    let base = jets.coefficients;
     let side = |coefficient: &Jet, thickness_jets: &[Jet], log_scale: f64| {
         coefficient_phase(coefficient, log_scale).map(|phase| PhaseWithDerivatives {
             phase,
-            derivatives: phase_thickness_derivatives(coefficient, thickness_jets),
+            derivatives: coefficient_phase_thickness_derivatives(coefficient, thickness_jets),
         })
     };
     Ok(PhaseJacobian {
-        r: side(&base.reflection, &reflection_thickness, 0.0),
+        r: side(&base.reflection, &jets.reflection_thickness, 0.0),
         t: side(
             &base.transmission,
-            &transmission_thickness,
-            transmission_log_scale,
+            &jets.transmission_thickness,
+            base.transmission_log_scale,
         ),
     })
 }

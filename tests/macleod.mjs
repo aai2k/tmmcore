@@ -46,15 +46,14 @@
  *    the real part of the incident index, as tmmcore does, but it also takes
  *    the real part a of the incident tilted admittance η0, which leaves the
  *    incident medium's absorption out of its R and T. tmmcore keeps the
- *    complex η0 of Macleod's Eq. 2.83, so the two differ by a term linear in
- *    k0. The coating is the same in both: its surface admittance
- *    Y = η0(1 − r)/(1 + r), from tmmcore's r, gives Essential Macleod's r as
- *    (a − Y)/(a + Y), and its t in the same ratio, and those are compared.
+ *    complex η0 of Macleod's Eq. 2.83 (5th ed., p. 32), so the two differ
+ *    by a term linear in k0. Both use the same surface admittance
+ *    Y = η0(1 − r)/(1 + r). With Y from tmmcore's r, we recover Essential
+ *    Macleod's r as (a − Y)/(a + Y) and rescale t for the same change in η0.
  *    This covers the two absorbing-incident designs and the substrate-side
  *    reflectance of the absorbing substrate. For the GD, GDD and TOD of the
  *    two designs the conversion is carried through the frequency jets of r
- *    and t, on the JavaScript kernel alone, since the WebAssembly kernel
- *    returns no jets.
+ *    and t on both kernels.
  *
  *   node tests/macleod.mjs
  */
@@ -63,11 +62,8 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import * as tmmcore from '../src/js/index.js';
-import {
-    C_NM_PER_FS, cadd, csub, cmul, cdiv, csqrt, cabs2, omegaFromLambdaNm, wavelengthOmegaJet,
-    jetConstant, jetAdd, jetSubtract, jetMultiply, jetDivide, jetScale, jetRealPart,
-} from '../src/js/index.js';
-import { tmmCoefficientJets, coefficientPhaseDispersion } from '../src/js/phase.js';
+import { C_NM_PER_FS, cadd, csub, cmul, cdiv, csqrt, cabs2 } from '../src/js/index.js';
+import { stackOf as stackFromPairs } from './pair_stack.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIR = join(HERE, 'macleod');
@@ -94,12 +90,7 @@ function check(group, diff, tolerance, at) {
 }
 const wrapDegrees = d => ((d % 360) + 540) % 360 - 180;
 
-const medium = m => ({ n: m.n[0], k: m.n[1] });
-const stackOf = c => ({
-    incident: medium(c.incident),
-    substrate: medium(c.substrate),
-    layers: c.layers.map(l => ({ ...medium(l), d: l.d })),
-});
+const stackOf = c => stackFromPairs(c.incident.n, c.substrate.n, c.layers);
 const reversed = stack => ({ incident: stack.substrate, substrate: stack.incident, layers: [...stack.layers].reverse() });
 
 // ── Essential Macleod's view of an absorbing incident medium ─────────────────
@@ -138,30 +129,22 @@ function macleodView(medium0, angle, pol, rt, ph) {
     return view;
 }
 
-// The same conversion carried through the frequency jets of r and t, which
-// gives GD, GDD and TOD of Essential Macleod's r and t. The jets are the
-// JavaScript kernel's; tests/absorbing_incident.mjs holds the WebAssembly
-// phase calls to it under an absorbing incident medium.
-function macleodDelaysAt(stack, lambda, angle, pol) {
-    const index = m => jetConstant(m.n, m.k);
-    const jets = tmmCoefficientJets({
-        wavelengthJet: wavelengthOmegaJet(lambda, omegaFromLambdaNm(lambda)),
-        thetaDeg: angle,
-        polarization: pol,
-        incidentIndexJet: index(stack.incident),
-        substrateIndexJet: index(stack.substrate),
-        layers: stack.layers.map(l => ({ indexJet: index(l), thicknessNm: l.d })),
-    });
+// Apply the same admittance conversion to the frequency jets of r and t.
+// Macleod, 5th ed., Eq. 2.108 (p. 41) and the transmission amplitude on p. 46.
+function macleodDelaysAt(api, stack, lambda, options) {
+    const jets = api.coefficientJets(stack, lambda, options);
     const r = jets.reflection, eta0 = jets.incidentEta;
-    const a = jetRealPart(eta0);
-    const one = jetConstant(1);
-    const aOnePlus = jetMultiply(a, jetAdd(one, r));
-    const etaOneMinus = jetMultiply(eta0, jetSubtract(one, r));
-    const denominator = jetAdd(aOnePlus, etaOneMinus);
+    const a = api.jetRealPart(eta0);
+    const one = api.jetConstant(1);
+    const aOnePlus = api.jetMultiply(a, api.jetAdd(one, r));
+    const etaOneMinus = api.jetMultiply(eta0, api.jetSubtract(one, r));
+    const denominator = api.jetAdd(aOnePlus, etaOneMinus);
+    const reflection = api.jetDivide(api.jetSubtract(aOnePlus, etaOneMinus), denominator);
+    const numeratorT = api.jetScale(api.jetMultiply(a, jets.transmission), 2);
+    const transmission = api.jetDivide(numeratorT, denominator);
     return {
-        r: coefficientPhaseDispersion(jetDivide(jetSubtract(aOnePlus, etaOneMinus), denominator)),
-        t: coefficientPhaseDispersion(jetDivide(jetScale(jetMultiply(a, jets.transmission), 2), denominator),
-            jets.transmissionLogScale),
+        r: api.coefficientPhaseDispersion(reflection),
+        t: api.coefficientPhaseDispersion(transmission, jets.transmissionLogScale),
     };
 }
 
@@ -221,7 +204,8 @@ function compareScan(api, backend, c, scan) {
                 check('phase', wrapDegrees(view.tPhase[i] * DEG - em.tPhaseDeg[i]), TOL.degrees, `${at} t phase`);
             }
         });
-        if (view.delays) compareDelays(view.delays, c, scan, pol, backend);
+        const delays = view.delays ?? absorbingIncidentDelays(api, stack, L, options);
+        compareDelays(delays, c, scan, pol, backend);
     }
     L.forEach((lambda, i) => {
         const at = `${backend} ${c.case} ${scan.angle}° ${lambda} nm`;
@@ -263,13 +247,10 @@ function compareDelays(ph, c, scan, pol, backend) {
     }
 }
 
-function compareAbsorbingIncidentDelays(c) {
-    const stack = stackOf(c);
-    for (const [scan, pol] of c.scans.flatMap(scan => POLS.map(pol => [scan, pol]))) {
-        const points = scan.wavelengths.map(lambda => macleodDelaysAt(stack, lambda, scan.angle, pol));
-        const series = side => Object.fromEntries(DELAYS.map(([q]) => [q, points.map(p => p[side][q])]));
-        compareDelays({ r: series('r'), t: series('t') }, c, scan, pol, 'js jets');
-    }
+function absorbingIncidentDelays(api, stack, wavelengths, options) {
+    const points = wavelengths.map(lambda => macleodDelaysAt(api, stack, lambda, options));
+    const series = side => Object.fromEntries(DELAYS.map(([q]) => [q, points.map(p => p[side][q])]));
+    return { r: series('r'), t: series('t') };
 }
 
 // ── 5: the admittance loci ───────────────────────────────────────────────────
@@ -348,7 +329,6 @@ for (const c of CASES) {
         compareReverseAtNormalIncidence(api, backend, c);
     }
 }
-CASES.filter(c => c.incident.n[1] !== 0).forEach(compareAbsorbingIncidentDelays);
 
 console.log(`${[...new Set(CASES.map(c => c.program))].join(', ')}: ${CASES.length} designs, ${comparisons} comparisons`);
 for (const [group, { size, at }] of Object.entries(worst)) {

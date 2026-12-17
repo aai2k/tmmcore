@@ -6,7 +6,7 @@
 
 Takes a stack of layers and returns reflectance, transmittance and absorptance for absorbing and dispersive materials, at any angle of incidence, in s and p polarization. Alongside them it returns the exact thickness Jacobian and Hessian, and phase, group delay, GDD and third-order dispersion with their thickness derivatives, all computed analytically rather than by finite differences.
 
-This is the Python package of tmmcore. The wheel carries the same C kernel as the npm package, compiled for your platform and called through ctypes. It needs numpy and nothing else.
+The wheel includes the C kernel for your platform. Its only dependency is NumPy.
 
 ## Install
 
@@ -53,20 +53,28 @@ print(f"{coated['R'].mean():.2%}")   # 0.25%, against 4.25% for bare glass
 
 Eight example programs, from one quarter-wave layer to an optimized coating and what thickness errors do to it, are in [python/examples](https://github.com/aai2k/tmmcore/tree/main/python/examples); the [documentation](https://aai2k.github.io/tmmcore/python-examples/01_quarter_wave/) shows them with their output.
 
+For glass coated on both faces, put the glass between the coatings as a layer with `"incoherent": True`. Set `substrate` to the medium after the back coating. The [mixed stack examples](https://aai2k.github.io/tmmcore/api/#incoherent-layers) show how to specify the same layers with a separate mask.
+
 ## Calls
 
 | Call | Returns |
 |---|---|
 | `rta`, `rta_spectrum` | R, T and A |
+| `rta_spectrum_polarized` | R, T and A over a coherent band in just one polarization, `pol="s"` or `pol="p"` |
+| `rta_mixed`, `rta_spectrum_mixed` | R, T and A with one coherence flag per layer |
 | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
 | `hessian`, `hessian_spectrum` | the same, and the second derivatives |
 | `needle_scan`, `needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |
 | `phase`, `phase_spectrum` | phase, GD, GDD and TOD of r and t |
 | `phase_jacobian`, `phase_jacobian_spectrum` | the same, and their thickness derivatives |
 | `monitor_curve`, `deposition_spectra`, `growing_stack` | R and T in s and p while the layers are deposited |
+| `coefficient_jets`, `coefficient_thickness_jets` | complex amplitude jets and their thickness derivatives |
+| `coefficient_phase_dispersion`, `coefficient_phase_thickness_derivatives` | phase quantities and their thickness derivatives from one coefficient |
 | `jet_*`, `wavelength_omega_jet`, `omega_from_lambda_nm` | Taylor-jet arithmetic, which builds the dispersive indices the phase calls take |
 
-Each call takes the stack, then one wavelength or, in a `_spectrum` call, `deposition_spectra` and `growing_stack`, an array of them. `angle` and `pol` are keyword arguments. `angle` is the angle of incidence, 0 when left out, and over an array of wavelengths may be one angle per wavelength. `pol` is `"s"`, `"p"` or `"avg"` (the default, the mean of the two) in the R/T, derivative and needle calls, and `"s"` or `"p"` in the phase calls, which may leave it out at normal incidence, where the two are the same. In place of `angle` the phase calls take `sine`, the sine of the angle of incidence as a jet, one per wavelength in a `_spectrum` call, for an angle fixed outside a dispersive incident medium. The needle calls take `candidates`, the materials they try inserting, each an index given as a medium is, and `fractions`, where inside each layer they also try them. The monitoring calls take `angle` and no `pol`, and return s and p together with the reflectance seen from the substrate side; `monitor_curve` also takes `top`, the growing layer's index, and `thicknesses`, the thicknesses of it to sample. Results are dicts. At one wavelength the values are numbers, each first derivative an array with one value per layer and each second derivative an (N, N) array; a needle call's `gaps` and `intra` are dicts of `dR`, `dT` and `dA`, arrays of shape (N + 1, nCand) and (N, nFrac, nCand). Over a grid each gains a leading wavelength axis. The phase calls return one dict for r and one for t, and at one wavelength None for a coefficient that is exactly zero. `monitor_curve` returns one value per thickness, `deposition_spectra` arrays of shape (N, nLam), row k after k + 1 layers, and each sample of `growing_stack` one value per wavelength.
+Pass the whole wavelength array to `rta_spectrum` in one call. It returns both polarizations and their mean by default. For a coherent band in one polarization, use `tmmcore.rta_spectrum_polarized(stack, wavelengths, angle=45, pol="s")`. Results are dictionaries of numbers or NumPy arrays.
+
+Angles are in degrees from the normal. The [API reference](https://aai2k.github.io/tmmcore/api/) covers polarization, sampled indices, derivatives and phase.
 
 ## Conventions
 

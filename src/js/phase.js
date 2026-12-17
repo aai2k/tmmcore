@@ -41,6 +41,7 @@
  */
 
 import {
+    JET_ORDER,
     jetAdd,
     jetClampImaginary,
     jetConstant,
@@ -60,6 +61,7 @@ import { checkLayerKeys, thetaAt } from './stack.js';
 export const C_NM_PER_FS = 299.792458;
 
 const MATRIX_RESCALE_THRESHOLD = 1e100;
+const MATRIX_RESCALE_EXPONENT = Math.ceil(Math.log2(MATRIX_RESCALE_THRESHOLD));
 const BINARY_RESCALE_LIMIT = 2 ** 64;
 const MAX_IMAGINARY_PHASE = 50;
 
@@ -97,12 +99,12 @@ function matrixMultiply(left, right) {
     ];
 }
 
-function matrixMagnitude(matrix) {
+function matrixMagnitude(matrix, maxOrder = JET_ORDER) {
     let magnitude = 0;
     for (const row of matrix) {
         for (const jet of row) {
-            for (const coefficient of jet) {
-                magnitude = Math.max(magnitude, Math.abs(coefficient[0]), Math.abs(coefficient[1]));
+            for (let i = 0; i <= maxOrder; i++) {
+                magnitude = Math.max(magnitude, Math.abs(jet[i][0]), Math.abs(jet[i][1]));
             }
         }
     }
@@ -123,21 +125,15 @@ function rescaleMatrixBinary(matrix) {
 
 function scaleMatrixInPlace(matrix, factor) {
     for (const row of matrix) {
-        for (let column = 0; column < row.length; column++) {
-            row[column] = jetScale(row[column], factor);
-        }
+        row[0] = jetScale(row[0], factor);
+        row[1] = jetScale(row[1], factor);
     }
 }
 
 // The order-0 matrix controls overflow in the physical coefficient. Once
 // selected, one plain scalar rescales every jet order and cancels from r.
 function rescaleMatrix(matrix, threshold) {
-    let scale = 0;
-    for (const row of matrix) {
-        for (const value of row) {
-            scale = Math.max(scale, Math.abs(value[0][0]), Math.abs(value[0][1]));
-        }
-    }
+    const scale = matrixMagnitude(matrix, 0);
     if (scale <= threshold) return 0;
     scaleMatrixInPlace(matrix, 1 / scale);
     return Math.log(scale);
@@ -307,12 +303,10 @@ function coefficientThicknessJets(matrixDerivative, coefficientData, incidentEta
  * Lower level than `tmmPhaseDispersion`: use this when you want the coefficient
  * jets themselves rather than the phase quantities read off them.
  *
- * A layer past the opaque-layer bound enters the product short by a real
- * factor (see layerLogScale in primitives.js), which makes `transmission` too
- * large by it. The factor is returned as `transmissionLogScale` rather than
- * applied, so that t keeps its phase and every derivative of it however far
- * below the double range |t| falls: the true |t| at this wavelength is
- * |transmission| times e^{−transmissionLogScale}.
+ * An opaque layer or a rescaled matrix product leaves out a real factor.
+ * Carrying it in `transmissionLogScale` keeps the phase of t and its
+ * derivatives available even when |t| falls below double range. The true
+ * |t| at this wavelength is |transmission| times e^{−transmissionLogScale}.
  *
  * @param {object} options
  * @param {number[][]} options.wavelengthJet   jet of λ(ω), from `wavelengthOmegaJet`
@@ -358,8 +352,11 @@ export function tmmCoefficientJets({
         transmissionLogScale += held.excess;
     }
 
-    const coefficients = coefficientJetsFromMatrix(matrix, incidentEta, substrateEta,
-        Math.exp(-logScale));
+    if (logScale > 0) {
+        transmissionLogScale += logScale;
+        logScale = 0;
+    }
+    const coefficients = coefficientJetsFromMatrix(matrix, incidentEta, substrateEta, Math.exp(-logScale));
     return {
         reflection: coefficients.reflection,
         transmission: coefficients.transmission,
@@ -432,11 +429,14 @@ export function tmmCoefficientThicknessJets(options) {
     }
 
     const totalExponent = prefixExponent[count];
+    // Keep the usual exact binary correction for moderate products. For
+    // deeper stacks, leave t and every dt/dd in the same scaled units.
+    const retainedExponent = totalExponent >= MATRIX_RESCALE_EXPONENT ? totalExponent : 0;
     const coefficientData = coefficientJetsFromMatrix(
         prefix[count],
         incidentEta,
         substrateEta,
-        2 ** -totalExponent,
+        2 ** (retainedExponent - totalExponent),
     );
     const thicknessDerivatives = layerData.map((layer, index) => {
         const matrixDerivative = matrixMultiply(
@@ -455,7 +455,8 @@ export function tmmCoefficientThicknessJets(options) {
     return {
         reflection: coefficientData.reflection,
         transmission: coefficientData.transmission,
-        transmissionLogScale: layerData.reduce((sum, layer) => sum + layer.excess, 0),
+        transmissionLogScale: layerData.reduce((sum, layer) => sum + layer.excess, 0)
+            + retainedExponent * Math.LN2,
         reflectionThickness: thicknessDerivatives.map(value => value.reflection),
         transmissionThickness: thicknessDerivatives.map(value => value.transmission),
         incidentEta,
@@ -465,6 +466,29 @@ export function tmmCoefficientThicknessJets(options) {
 }
 
 // ── Phase quantities ─────────────────────────────────────────────────────────
+
+// Jet division squares the denominator's constant term. Outside a safe
+// range, divide both jets by the same real scale so even a subnormal
+// coefficient has a usable reciprocal. Forming 1 / scale could overflow.
+function coefficientMagnitude([[re, im]]) {
+    return Math.max(Math.abs(re), Math.abs(im));
+}
+
+function conditionedJet(jet, scale) {
+    if (scale >= 1e-100 && scale <= 1e100) return jet;
+    return jet.map(([re, im]) => [re / scale, im / scale]);
+}
+
+function coefficientPower([re, im], scale, logScale) {
+    // The squared magnitude and its correction can overflow and underflow
+    // separately even when their product is representable.
+    if (logScale > 0 && (scale > 1e100 || logScale > 350)) {
+        const magnitude = Math.hypot(re / scale, im / scale) * Math.exp(Math.log(scale) - logScale);
+        return magnitude * magnitude;
+    }
+    const squared = re * re + im * im;
+    return logScale > 0 ? squared * Math.exp(-2 * logScale) : squared;
+}
 
 /**
  * Read phase, GD, GDD and TOD off a coefficient jet.
@@ -477,9 +501,9 @@ export function tmmCoefficientThicknessJets(options) {
  * derivative of it are undefined.
  */
 export function coefficientPhaseDispersion(coefficientJet, logScale = 0) {
-    const [value, first, second, third] = jetDerivatives(coefficientJet);
-    const magnitudeSquared = value[0] * value[0] + value[1] * value[1];
-    if (magnitudeSquared === 0 || !Number.isFinite(magnitudeSquared)) return null;
+    const scale = coefficientMagnitude(coefficientJet);
+    if (!(scale > 0 && Number.isFinite(scale))) return null;
+    const [value, first, second, third] = jetDerivatives(conditionedJet(coefficientJet, scale));
 
     const valueJet = jetConstant(value[0], value[1]);
     const firstRatio = jetDivide(jetConstant(first[0], first[1]), valueJet)[0];
@@ -505,7 +529,7 @@ export function coefficientPhaseDispersion(coefficientJet, logScale = 0) {
         gd: firstRatio[1],
         gdd: secondRatio[1] - squareFirst[1],
         tod: thirdRatio[1] - 3 * firstTimesSecond[1] + 2 * cubeFirst[1],
-        magnitudeSquared: logScale > 0 ? magnitudeSquared * Math.exp(-2 * logScale) : magnitudeSquared,
+        magnitudeSquared: coefficientPower(coefficientJet[0], scale, logScale),
     };
 }
 
@@ -518,8 +542,10 @@ export function coefficientPhaseDispersion(coefficientJet, logScale = 0) {
 export function coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJets) {
     if (!thicknessJets) return null;
     const result = { phaseDeg: [], gd: [], gdd: [], tod: [], logMagnitudeSquared: [] };
+    const scale = coefficientMagnitude(coefficientJet);
+    const coefficient = conditionedJet(coefficientJet, scale);
     for (const thicknessJet of thicknessJets) {
-        const logarithmicDerivative = jetDivide(thicknessJet, coefficientJet);
+        const logarithmicDerivative = jetDivide(conditionedJet(thicknessJet, scale), coefficient);
         const derivatives = jetDerivatives(logarithmicDerivative);
         // The imaginary part of d(ln c)/dd is the phase derivative; the real
         // part is d(ln |c|)/dd, so twice it is the relative derivative of |c|².
@@ -534,14 +560,25 @@ export function coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJe
 
 // ── Public entry points ──────────────────────────────────────────────────────
 
-function prepare(lambda, layers, options) {
+function prepare(lambda, thetaDeg, polarization, { n0Jet, nsJet, layers }, options) {
     checkLayerKeys(layers, 'nJet', 'd');
     const omega = options.omega ?? omegaFromLambdaNm(lambda);
     return {
         wavelengthJet: wavelengthOmegaJet(lambda, omega),
+        thetaDeg, polarization, incidentIndexJet: n0Jet, substrateIndexJet: nsJet,
         incidentSineJet: options.sinTheta0Jet || null,
         layers: layers.map(layer => ({ indexJet: layer.nJet, thicknessNm: layer.d })),
     };
+}
+
+export function coefficientJetsKernel(lambda, theta, pol, media, sine) {
+    return tmmCoefficientJets(prepare(lambda, theta, pol, media, { sinTheta0Jet: sine }));
+}
+
+export function coefficientThicknessJetsKernel(lambda, theta, pol, media, sine) {
+    const { thicknessDerivatives, ...jets } = tmmCoefficientThicknessJets(
+        prepare(lambda, theta, pol, media, { sinTheta0Jet: sine }));
+    return jets;
 }
 
 /**
@@ -566,16 +603,8 @@ function prepare(lambda, layers, options) {
  *   coefficient is exactly zero.
  */
 export function tmmPhaseDispersion(lambda_nm, theta_deg, pol, n0Jet, nsJet, layers, options = {}) {
-    const prepared = prepare(lambda_nm, layers, options);
-    const coefficients = tmmCoefficientJets({
-        wavelengthJet: prepared.wavelengthJet,
-        thetaDeg: theta_deg,
-        polarization: pol,
-        incidentIndexJet: n0Jet,
-        substrateIndexJet: nsJet,
-        incidentSineJet: prepared.incidentSineJet,
-        layers: prepared.layers,
-    });
+    const coefficients = tmmCoefficientJets(
+        prepare(lambda_nm, theta_deg, pol, { n0Jet, nsJet, layers }, options));
     return {
         r: coefficientPhaseDispersion(coefficients.reflection),
         t: coefficientPhaseDispersion(coefficients.transmission, coefficients.transmissionLogScale),
@@ -596,16 +625,8 @@ export function tmmPhaseDispersion(lambda_nm, theta_deg, pol, n0Jet, nsJet, laye
  *   relative intensity derivative.
  */
 export function tmmPhaseThicknessJacobian(lambda_nm, theta_deg, pol, n0Jet, nsJet, layers, options = {}) {
-    const prepared = prepare(lambda_nm, layers, options);
-    const coefficients = tmmCoefficientThicknessJets({
-        wavelengthJet: prepared.wavelengthJet,
-        thetaDeg: theta_deg,
-        polarization: pol,
-        incidentIndexJet: n0Jet,
-        substrateIndexJet: nsJet,
-        incidentSineJet: prepared.incidentSineJet,
-        layers: prepared.layers,
-    });
+    const coefficients = tmmCoefficientThicknessJets(
+        prepare(lambda_nm, theta_deg, pol, { n0Jet, nsJet, layers }, options));
     const side = (coefficientJet, thicknessJets, logScale = 0) => {
         const base = coefficientPhaseDispersion(coefficientJet, logScale);
         if (!base) return null;

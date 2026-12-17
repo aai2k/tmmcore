@@ -3,6 +3,8 @@
  * wavelength in nm or a list of them, and options:
  *
  *   rta, rtaSpectrum                       R, T and A
+ *   rtaMixed, rtaSpectrumMixed             same with a boolean per layer after the stack
+ *   rtaSpectrumPolarized                   coherent spectrum for one polarization only
  *   jacobian, jacobianSpectrum             with their thickness derivatives
  *   hessian, hessianSpectrum               and the second derivatives
  *   needleScan, needleScanSpectrum         their derivatives for a thin layer inserted
@@ -13,10 +15,12 @@
  *   growingStack                           a layer growing on the stack, over a grid
  *
  * The stack is { incident, substrate, layers: [{ n, k, d }] } (stack.js).
+ * rta and rtaSpectrum also take incoherent: true for a thick layer.
  * `angle` is the angle of incidence in degrees, 0 when left out; a Spectrum
  * call also takes one angle per wavelength. `pol` is 's', 'p' or 'avg' in the
  * R/T, derivative and needle calls, 'avg' when left out, which is the mean of
- * the s and p results; 's' or 'p' in the phase calls, which may leave it out at
+ * the s and p results. rtaSpectrumPolarized requires 's' or 'p' at any angle.
+ * The phase calls take 's' or 'p' and may leave it out at
  * normal incidence, where the two are the same. In place of `angle` a phase
  * call takes `sine`, the sine of the angle of incidence as a jet in ω (jet.js),
  * one jet per wavelength in a Spectrum call: for an angle held fixed outside a
@@ -35,14 +39,15 @@
  *
  * stackCalls() builds the calls on a set of kernels: the package index on the
  * JavaScript ones, each WebAssembly instance on its own. The two take the same
- * arguments and return the same shapes, every list of numbers a Float64Array.
+ * arguments and return the same shapes. Jets use four [re, im] pairs.
  */
 
 import {
     readWavelength, readWavelengths, readAngle, readRtaPol, readPhasePol, readSine, atNormalIncidence, readFractions,
     readThicknesses, readThickness,
 } from './options.js';
-import { readIndex, readCandidates, pairOf, pairsOver, pointJetStack, gridJetStack, listed } from './stack.js';
+import { readIndex, readCandidates, pairOf, pairsOver, pointJetStack, gridJetStack, isJet, isNumbers, listed } from './stack.js';
+import { withIncoherentMask } from './layers.js';
 
 const RTA_OPTIONS = ['angle', 'pol'];
 const PHASE_OPTIONS = ['angle', 'sine', 'pol'];
@@ -72,6 +77,13 @@ function readRtaOptions(options, nLam) {
     return { angle: readAngle(options.angle, nLam), pol: readRtaPol(options.pol), extra: null };
 }
 
+function readPolarizedOptions(options, nLam) {
+    checkOptions(options, RTA_OPTIONS);
+    const { pol } = options;
+    if (pol !== 's' && pol !== 'p') throw new TypeError("pol must be 's' or 'p'");
+    return { angle: readAngle(options.angle, nLam), pol };
+}
+
 // The angle, or the incident sine as jets, and the polarization of a phase
 // call, with the sine, or null, in `extra`. With the sine the kernels take no
 // angle, and are given 0.
@@ -84,6 +96,13 @@ function readPhaseOptions(options, nLam) {
     if (options.angle !== undefined) throw new TypeError('a phase call takes angle or sine, not both');
     const sine = readSine(options.sine, nLam);
     return { angle: 0, pol: readPhasePol(options.pol, atNormalIncidence(0, sine, nLam)), extra: sine };
+}
+
+function requireJet(jet) {
+    if (!isJet(jet)) throw new TypeError('a coefficient jet must contain four [re, im] pairs');
+    for (const pair of jet) {
+        if (!isNumbers(pair, 2)) throw new TypeError('a jet term must be a numeric [re, im] pair');
+    }
 }
 
 // The angle and polarization of a needle scan, with its candidates and split
@@ -205,6 +224,7 @@ function needleGrid({ base, gaps, intra }, N) {
  *   needleScan                 (λ, θ, pol, kernels.pointStack(stack), { candidates, fractions })
  *   phase, phaseJacobian       (λ, θ, pol, { n0Jet, nsJet, layers: [{ nJet, d }] }, sine)
  *   rtaSpectrum                (grid), s and p together
+ *   rtaSpectrumPolarized       (grid, pol), s or p alone
  *   jacobianSpectrum, hessianSpectrum, phaseSpectrum, phaseJacobianSpectrum   (grid, pol)
  *   needleScanSpectrum         (grid, pol, { candidates, fractions })
  *   monitorCurve               (λ, θ, kernels.pointStack(stack), { top, thicknesses }), top as [re, im]
@@ -240,17 +260,28 @@ export function stackCalls(kernels) {
     // A phase grid with the incident sine, when the call is given one.
     const phaseGrid = kernel => (grid, side, sine) => kernel(sine ? { ...grid, sinJets: sine } : grid, side);
 
+    // Only the two power calls allow a layer marked incoherent.
+    const powerPoint = stack => kernels.pointStack(stack, true);
+    const powerGrid = (stack, nLam) => kernels.gridStack(stack, nLam, true);
+    const maskedPoint = atOne(readRtaOptions, withIncoherentMask(powerPoint), kernels.rta);
+
     // R, T and A of the polarization asked, and of s and p.
-    const rtaSpectrum = (stack, wavelengths, options = {}) => {
-        const { pol, grid } = gridOf(stack, wavelengths, options, readRtaOptions, kernels.gridStack);
+    const powerSpectrum = readMedia => (stack, wavelengths, options = {}) => {
+        const { pol, grid } = gridOf(stack, wavelengths, options, readRtaOptions, readMedia);
         const both = kernels.rtaSpectrum(grid);
         const pick = (s, p) => (pol === 'avg' ? mean(s, p) : (pol === 's' ? s : p).slice());
         return { R: pick(both.Rs, both.Rp), T: pick(both.Ts, both.Tp), A: pick(both.As, both.Ap), ...both };
     };
+    const maskedGrid = powerSpectrum(withIncoherentMask(powerGrid));
 
     return {
-        rta: atOne(readRtaOptions, kernels.pointStack, kernels.rta),
-        rtaSpectrum,
+        rta: atOne(readRtaOptions, powerPoint, kernels.rta),
+        rtaSpectrum: powerSpectrum(powerGrid),
+        rtaSpectrumPolarized: overGrid(readPolarizedOptions, kernels.gridStack, kernels.rtaSpectrumPolarized),
+        rtaMixed: (stack, incoherent, wavelength, options = {}) =>
+            maskedPoint({ stack, incoherent }, wavelength, options),
+        rtaSpectrumMixed: (stack, incoherent, wavelengths, options = {}) =>
+            maskedGrid({ stack, incoherent }, wavelengths, options),
         jacobian: atOne(readRtaOptions, kernels.pointStack,
             (...args) => derivativeResult(kernels.jacobian(...args), true)),
         jacobianSpectrum: overGrid(readRtaOptions, kernels.gridStack,
@@ -262,6 +293,20 @@ export function stackCalls(kernels) {
         needleScan: atOne(readNeedleOptions, kernels.pointStack, kernels.needleScan),
         needleScanSpectrum: overGrid(readNeedleOptions, kernels.gridStack,
             (grid, side, needles) => needleGrid(kernels.needleScanSpectrum(grid, side, needles), grid.thick.length)),
+        coefficientJets: atOne(readPhaseOptions, pointJetStack, kernels.coefficientJets),
+        coefficientThicknessJets: atOne(readPhaseOptions, pointJetStack, kernels.coefficientThicknessJets),
+        coefficientPhaseDispersion: (coefficientJet, logScale = 0) => {
+            requireJet(coefficientJet);
+            if (typeof logScale !== 'number') throw new TypeError('logScale must be a number');
+            return kernels.coefficientPhaseDispersion(coefficientJet, logScale);
+        },
+        coefficientPhaseThicknessDerivatives: (coefficientJet, thicknessJets) => {
+            if (thicknessJets == null) return null;
+            requireJet(coefficientJet);
+            if (!Array.isArray(thicknessJets)) throw new TypeError('thicknessJets must be a list of jets');
+            for (const jet of thicknessJets) requireJet(jet);
+            return kernels.coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJets);
+        },
         phase: atOne(readPhaseOptions, pointJetStack, kernels.phase),
         phaseSpectrum: overGrid(readPhaseOptions, gridJetStack, phaseGrid(kernels.phaseSpectrum)),
         phaseJacobian: atOne(readPhaseOptions, pointJetStack, (...args) => {

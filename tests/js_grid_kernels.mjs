@@ -21,7 +21,6 @@ import { needleScanSpectrumKernel } from '../src/js/derivatives.js';
 import { omegaFromLambdaNm, phaseSpectrumKernel, phaseJacobianSpectrumKernel } from '../src/js/phase.js';
 import { monitorCurveKernel, depositionSpectraKernel, growingStackKernel } from '../src/js/growing.js';
 import { needleScanSpectrumWasm } from '../src/wasm/derivatives.js';
-import { PAIRS, writePairLayers } from '../src/wasm/memory.js';
 import { phaseSpectrumWasm, phaseJacobianSpectrumWasm } from '../src/wasm/phase.js';
 import { monitorCurveWasm, depositionSpectraWasm, growingStackWasm } from '../src/wasm/growing.js';
 import { instantiateTmmWasm } from '../src/wasm/index.js';
@@ -96,6 +95,15 @@ const gridOf = theta_deg => ({
     layerNK: LAYERS.map(([m]) => LAMBDAS.map(lambda => nkAt(m, lambda))),
     thick: LAYERS.map(([, d]) => d),
 });
+// The JavaScript kernels read [n, k] pairs. The WebAssembly bindings take
+// the same samples in separate n and k arrays on each medium and layer.
+const sampledIndex = pairs => ({ n: pairs.map(([n]) => n), k: pairs.map(([, k]) => k) });
+const wasmGrid = ({ lambdas, theta_deg, n0List, nsList, layerNK, thick }) => ({
+    lambdas, theta_deg, thick,
+    incident: sampledIndex(n0List),
+    substrate: sampledIndex(nsList),
+    layers: layerNK.map((row, i) => ({ ...sampledIndex(row), d: thick[i] })),
+});
 const jetGridOf = theta_deg => ({
     lambdas: LAMBDAS,
     theta_deg,
@@ -110,12 +118,14 @@ const thetaTag = theta => (typeof theta === 'number' ? `θ ${theta}` : 'θ per �
 // ── Needle scan over a grid ──────────────────────────────────────────────────
 const CANDIDATES = [cauchy(1.38, 0, 0), cauchy(2.1, 2.0e4, 0.001), METAL];
 const candNK = CANDIDATES.map(m => LAMBDAS.map(lambda => nkAt(m, lambda)));
+const candidates = candNK.map(sampledIndex);
 for (const theta of THETAS) {
+    const grid = gridOf(theta);
     for (const fracs of [[0, 0.37, 1], []]) {
         for (const [pol, code] of [['s', 0], ['p', 1]]) {
             const tag = `needle scan ${thetaTag(theta)} pol ${pol} fracs ${fracs.length}`;
-            const js = needleScanSpectrumKernel(gridOf(theta), pol, { candNK, fracs });
-            const wa = needleScanSpectrumWasm(wasm, gridOf(theta), code, { candNK, fracs }, PAIRS);
+            const js = needleScanSpectrumKernel(grid, pol, { candNK, fracs });
+            const wa = needleScanSpectrumWasm(wasm, wasmGrid(grid), code, { candNK: candidates, fracs });
             assert.equal(js.base.length, 3 * nLam, `${tag} base length`);
             nearAll({ base: js.base }, { base: wa.base }, true, tag);
             nearAll({ gaps: js.gaps, intra: js.intra }, { gaps: wa.gaps, intra: wa.intra }, false, tag);
@@ -151,7 +161,8 @@ for (const lambda of [400, 550, 1064]) {
                 base: LAYERS.map(([m, d]) => ({ n: nkAt(m, lambda), d })), top: nkAt(top, lambda),
                 thicknesses: SAMPLES,
             };
-            nearAll(monitorCurveKernel(args), monitorCurveWasm(wasm, args, writePairLayers), true,
+            const base = args.base.map(({ n: [n, k], d }) => ({ n, k, d }));
+            nearAll(monitorCurveKernel(args), monitorCurveWasm(wasm, { ...args, base }), true,
                 `monitor curve λ ${lambda} θ ${theta} top ${top.A}`);
         }
     }
@@ -159,23 +170,25 @@ for (const lambda of [400, 550, 1064]) {
 const bareGlass = {
     lambda_nm: 550, theta_deg: 30, n0: [1, 0], ns: [1.52, 0], base: [], top: [2.35, 0], thicknesses: SAMPLES,
 };
-nearAll(monitorCurveKernel(bareGlass), monitorCurveWasm(wasm, bareGlass, writePairLayers), true,
+nearAll(monitorCurveKernel(bareGlass), monitorCurveWasm(wasm, bareGlass), true,
     'monitor curve on bare glass');
 
 // ── Spectra after each deposited layer ───────────────────────────────────────
 for (const theta of THETAS) {
-    nearAll(depositionSpectraKernel(gridOf(theta)), depositionSpectraWasm(wasm, gridOf(theta), PAIRS), true,
+    const grid = gridOf(theta);
+    nearAll(depositionSpectraKernel(grid), depositionSpectraWasm(wasm, wasmGrid(grid)), true,
         `deposition spectra ${thetaTag(theta)}`);
 }
 const empty = { ...gridOf(30), layerNK: [], thick: [] };
-nearAll(depositionSpectraKernel(empty), depositionSpectraWasm(wasm, empty, PAIRS), true,
+nearAll(depositionSpectraKernel(empty), depositionSpectraWasm(wasm, wasmGrid(empty)), true,
     'deposition spectra, no layers');
 
 // ── Growing top layer ────────────────────────────────────────────────────────
 for (const theta of THETAS) {
     const tag = `growing stack ${thetaTag(theta)}`;
-    const js = growingStackKernel(gridOf(theta));
-    const wa = growingStackWasm(wasm, gridOf(theta), PAIRS);
+    const grid = gridOf(theta);
+    const js = growingStackKernel(grid);
+    const wa = growingStackWasm(wasm, wasmGrid(grid));
     nearAll(js.sample(0), wa.sample(0), true, `${tag} d 0 before setTop`);
     assert.throws(() => js.sample(10), /sampled before setTop/, `${tag} JS sample before setTop`);
     assert.throws(() => wa.sample(10), /sampled before setTop/, `${tag} WASM sample before setTop`);

@@ -6,11 +6,8 @@
  *
  *   • each export's call is on the module and on an instance, with the same
  *     parameter names, except the exports of the growing stack, which make
- *     one call, growingStack; calls.js builds the stack calls of both, so the
- *     names compared are those of the jet calls and of the instance's
- *     monitorCurve and depositionSpectra, which also take the arguments of 0.4
- *   • each call an instance holds as its own has its export; the methods it
- *     inherits, the names of 0.4 among them, are in old_names.mjs
+ *     one call, growingStack
+ *   • every public instance call has a corresponding C export or belongs to growingStack
  *   • the module offers none of the growing stack's exports under its own name
  *
  * Skips cleanly if tmm_kernel.wasm has not been built.

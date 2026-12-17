@@ -1,7 +1,7 @@
 {
  "versions": {
   "node": "v24.18.0",
-  "tmmcore": "0.5.0"
+  "tmmcore": "0.6.0"
  },
  "nbatch": 128,
  "results": [
@@ -10,32 +10,32 @@
    "nLayers": 4,
    "nLam": 71,
    "nbatch": 128,
-   "js_s": 0.1043886,
-   "wasm_s": 0.0060545
+   "js_s": 0.0497881,
+   "wasm_s": 0.0039837
   },
   {
    "name": "HR21/g71",
    "nLayers": 21,
    "nLam": 71,
    "nbatch": 128,
-   "js_s": 0.4383508,
-   "wasm_s": 0.0282462
+   "js_s": 0.2311663,
+   "wasm_s": 0.0174791
   },
   {
    "name": "AG7/g71",
    "nLayers": 7,
    "nLam": 71,
    "nbatch": 128,
-   "js_s": 0.1557521,
-   "wasm_s": 0.01043
+   "js_s": 0.0820409,
+   "wasm_s": 0.0106596
   },
   {
    "name": "BIG40/g71",
    "nLayers": 40,
    "nLam": 71,
    "nbatch": 128,
-   "js_s": 0.7982208,
-   "wasm_s": 0.0525075
+   "js_s": 0.6363638,
+   "wasm_s": 0.0525908
   }
  ]
 }

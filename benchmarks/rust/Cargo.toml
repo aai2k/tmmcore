@@ -1,0 +1,15 @@
+[package]
+name = "bench-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "bench-rust"
+path = "main.rs"
+
+[dependencies]
+tmmcore = { path = "../../rust" }
+num-complex = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

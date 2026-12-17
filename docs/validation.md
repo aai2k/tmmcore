@@ -1,6 +1,6 @@
-# Validation
+# Accuracy checks
 
-Every check on this page runs from a clone with Node, except the native C build, which needs a C compiler, and the Python package's tests, which need Python. The outputs shown are from tmmcore 0.5.0 on 5 November 2026, and yours should match them to the last digit or two. `npm test` runs every test file below, `npm run compare` the comparison with Byrnes' `tmm`, and `npm run examples` the examples; CI runs all three on Linux, macOS and Windows.
+Run `npm test` from the repository root for the JavaScript and WebAssembly checks, `npm run compare` for the comparisons with Byrnes’ `tmm`, and `npm run examples` for the examples. The native C build needs a C compiler. [Python and Rust](#python-and-rust) have their own test commands. The 17 December 2026 source build includes checks of mixed stacks, coefficient jets and heap exhaustion alongside the [language benchmarks](comparison.md).
 
 Each check answers a different question, and none of them covers the others. Two implementations can agree perfectly and both be wrong; matching a closed form in one special case says nothing about the general one.
 
@@ -16,7 +16,7 @@ Each check answers a different question, and none of them covers the others. Two
 | [Opaque layers](#transmittance-through-opaque-layers) | the Airy recursion | `node tests/opaque_transmittance.mjs` | 750 checks pass |
 | [Derivatives](#derivatives-against-finite-differences) | finite differences of `rta()` and `phase()` | `node tests/derivatives_fd.mjs` | worst at 0.24 of its tolerance |
 | [JavaScript and WebAssembly](#javascript-against-webassembly) | each other | `node tests/equivalence.mjs` | worst $4.4\times10^{-16}$ in $R$, $T$, $A$ |
-| [Heap exhausted](#with-the-heap-exhausted) | the rule for a failed allocation: `NaN` outputs, or a status of 0 | `node tests/wasm_allocation.mjs` | 486 outputs of 13 kernels pass |
+| [Heap exhausted](#with-the-heap-exhausted) | the rule for a failed allocation: `NaN` outputs, or a status of 0 | `node tests/wasm_allocation.mjs` | 618 outputs of 17 kernels pass |
 | [The C, built natively](#the-c-built-natively) | compiler warnings, as errors | CI, with GCC, Clang and MSVC | no warnings |
 
 ## Against Essential Macleod
@@ -28,12 +28,12 @@ node tests/macleod.mjs
 ```
 
 ```
-Essential Macleod 11.09.0605: 10 designs, 71142 comparisons
+Essential Macleod 11.09.0605: 10 designs, 74094 comparisons
   worst R, T, A            1.4e-14  (js grazing 89° p 690 nm R)
   worst substrate-side R   2.1e-14  (js metal-mirror 70° p 510 nm Rback)
   worst phase              3.4e-12  (js frustrated-tir 30° p 530 nm r phase)
-  worst Psi, Delta         2.8e-12  (js frustrated-tir 30° 530 nm Delta of r)
   worst GD, GDD, TOD       3.6e-11  (js frustrated-tir 30° p 530 nm r tod (closed form), fs^3 over 1)
+  worst Psi, Delta         2.8e-12  (js frustrated-tir 30° 530 nm Delta of r)
   worst locus R            1.0e-15  (js metal-mirror locus 560 nm 45° s at depth 42.5 nm, monitorCurve)
 PASS : Essential Macleod
 ```
@@ -52,7 +52,7 @@ Each design is scanned across the visible at two or three angles, in s and p:
 | 1 µm of metal | the opaque-layer clamp |
 | a 20 µm layer, 500 to 600 nm in 2.5 nm steps | a phase that turns fast with wavelength, and long group delay |
 
-In each scan the test compares $R$, $T$ and $A$, and for natural light too; the phase of $r$ and of $t$, with the GD, GDD and TOD of each; Psi and Delta of $r$ and of $t$; and the reflectance from the substrate side. For five of the designs Essential Macleod also gives monitoring curves, the reflectance at one wavelength with the coating cut at each depth, which `monitorCurve`, `growingStack` and `depositionSpectra` must reproduce. Everything runs on the JavaScript and the WebAssembly kernel, except the delays under an absorbing incident medium, which only the JavaScript kernel gives.
+In each scan the test compares $R$, $T$ and $A$, and for natural light too; the phase of $r$ and of $t$, with the GD, GDD and TOD of each; Psi and Delta of $r$ and of $t$; and the reflectance from the substrate side. For five of the designs Essential Macleod also gives monitoring curves, the reflectance at one wavelength with the coating cut at each depth, which `monitorCurve`, `growingStack` and `depositionSpectra` must reproduce. Both JavaScript and WebAssembly cover all ten designs, including the delays under an absorbing incident medium.
 
 | Quantity | As Essential Macleod reports it | Compared with |
 |---|---|---|
@@ -68,7 +68,7 @@ $R$, $T$ and $A$ are held to $10^{-12}$, phases, Psi and Delta to $10^{-10}$ deg
 
 Two places take another reference. Essential Macleod's reflection GDD and TOD lose digits where $r$ nears zero: the air gap at 30° passes through $r = 0$ near 529 nm, and at 530 nm its TOD is off by $2\times10^{-6}$ fs³. The reflection delays of that scan are held instead to the closed form for one film between identical media, from the characteristic matrix of Macleod's Eq. 2.113. Under an absorbing incident medium the two programs define $R$ and $T$ differently, as described [below](#an-absorbing-incident-medium): tmmcore's $r$ and $t$ are carried to Essential Macleod's through the surface admittance, and their GD, GDD and TOD through the frequency jets of $r$ and $t$.
 
-The Python package runs the same comparison in `python/tests/test_macleod.py`, except the delays under an absorbing incident medium, which need calls the package does not expose.
+Python runs the same comparison in `python/tests/test_macleod.py`. All three use [coefficient jets](api.md#coefficient-jets) for the 2,952 delay values under absorbing incident media.
 
 ## Against Byrnes' `tmm`
 
@@ -114,6 +114,12 @@ The worst case is the forty-layer stack, where round-off accumulates through the
 [Comparison with other packages](comparison.md) times tmmcore against Byrnes' `tmm` and three further Python packages, and checks $R$ and $T$ of one of them, `tmm_faster`, against the same Byrnes outputs.
 
 [^byrnes]: S. J. Byrnes, *Multilayer optical calculations*, arXiv:1603.02720.
+
+## Coated plates and multiple thick layers
+
+`npm run compare` also checks 28 polarized cases against [Byrnes’ `inc_tmm`](https://github.com/sbyrnes321/tmm). The inputs include a coated plate at normal and oblique incidence, absorbing glass, and two thick layers with and without a coating between them. The [reference script](https://github.com/aai2k/tmmcore/blob/main/benchmarks/gen_incoherent.py) records R and T. Python and Rust read the same cases.
+
+The [plate example](examples.md#a-coated-plate-with-a-bare-back-face) checks the bare plate against the closed form in Macleod, *Thin-Film Optical Filters*, 5th ed., §2.14, pp. 60-63. The test at 45° evaluates the returns separately for s and p before averaging. Averaging the surface reflectances first would give a different answer.
 
 ## Closed forms
 
@@ -306,7 +312,7 @@ One stack is held to a looser bound: six 20 µm opaque layers, whose product pas
 
 The test skips cleanly if `tmm_kernel.wasm` has not been built.
 
-The Python package runs the same C, compiled natively, and its tests hold every call to the WebAssembly build on these cases; see [Python](python.md#agreement-with-the-npm-package).
+The [Python tests](#python-and-rust) also compare the native C build with WebAssembly.
 
 ### With the heap exhausted
 
@@ -318,7 +324,7 @@ node tests/wasm_allocation.mjs
 
 ```
 heap exhausted at 2048 MiB of linear memory
-486 outputs of 13 kernels checked without memory
+618 outputs of 17 kernels checked without memory
 PASS : allocation failure
 ```
 
@@ -332,7 +338,23 @@ cc -std=c99 -pedantic -Wall -Wextra -O2 -c src/c/tmm_kernel.c
 
 It compiles without warnings under GCC 16.1.0. GitHub Actions compiles the same sources on Linux with GCC and on macOS with Clang, with `-std=c99 -pedantic -Wall -Wextra -Werror`, and on Windows with MSVC, with `/W3 /WX`.
 
-The numbers of the native build are checked through the Python package, which is this C compiled for each platform: its tests compare every call with the WebAssembly build, as [above](#javascript-against-webassembly), and run the comparison with [Essential Macleod](#against-essential-macleod).
+The numbers of the native build are checked through the Python package, which is this C compiled for each platform: its tests use results from WebAssembly and shared numerical fixtures, as [above](#javascript-against-webassembly), and run the comparison with [Essential Macleod](#against-essential-macleod).
+
+## Python and Rust
+
+Run the following commands from a checkout. The Python tests compare the native library with the WebAssembly build on the same stacks. For R, T and A the tolerance is `1e-9`. For the other quantities it is the larger of `1e-7` times the magnitude and `1e-12`.
+
+```sh
+python -m pip install ./python
+node python/tests/reference.mjs
+python -m unittest discover -s python/tests
+```
+
+The Rust tests check recorded JavaScript and C results, closed forms, finite differences and Essential Macleod designs. They also compare field profiles and admittances with the JavaScript version of TFStudio. The crate includes its reference data.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml
+```
 
 ## What is not tested
 

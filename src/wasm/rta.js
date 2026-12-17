@@ -1,70 +1,50 @@
 /**
  * rta.js : R, T and A on a WebAssembly instance, at one wavelength and over a
- * wavelength grid, with the methods of 0.4 that run them.
+ * wavelength grid.
  */
 
-import { checkLayerKeys } from '../js/stack.js';
-import { warnOnce } from '../js/deprecated.js';
-import { onGrid, named, PAIRS, writePairLayers } from './memory.js';
+import { onGrid, named, STACK, writeStackLayers } from './memory.js';
 
 const RTA_KEYS = ['Rs', 'Ts', 'As', 'Rp', 'Tp', 'Ap'];
+const POLARIZED_KEYS = ['R', 'T', 'A'];
 
 export const rtaMethods = {
     /**
-     * R, T and A at one (λ, θ, pol), pol 0 for s and 1 for p : mirrors tmm()
-     * in src/js/rta.js. The layers are written by `writeLayers` (memory.js)
-     * and their keys are checked by the caller.
+     * R, T and A for a checked stack at one (λ, θ, pol), pol 0 for s and 1 for p.
      * @returns {{R:number,T:number,A:number}}
      */
-    _rta(lambda_nm, theta_deg, polCode, { n0, ns, layers }, writeLayers) {
+    _rta(lambda_nm, theta_deg, polCode, { n0, ns, layers, incoherent }) {
         const N = layers.length;
-        const need = 3 * N + 3;                  // layers [0..3N) + out [3N..3N+3)
+        const out = (incoherent ? 4 : 3) * N;   // layer triples, optional mask, then R, T, A
+        const need = out + 3;
         const ptr = this._scratch(need);         // may grow→detach; view created AFTER
         const buf = this._view(ptr, need);
-        writeLayers(buf, layers);
-        const outPtr = ptr + 3 * N * 8;
-        this._tmm_rta(lambda_nm, theta_deg, polCode | 0,
-            n0[0], n0[1], ns[0], ns[1], ptr, N, outPtr);
-        return { R: buf[3 * N], T: buf[3 * N + 1], A: buf[3 * N + 2] };
-    },
-
-    /**
-     * Deprecated, removed in 0.6.0: use rta(stack, wavelength, { angle, pol }).
-     * R, T and A at one (λ, θ, pol), pol 0 for s and 1 for p.
-     * @returns {{R:number,T:number,A:number}}
-     */
-    tmmOne(lambda_nm, theta_deg, polCode, n0, ns, layers) {
-        warnOnce('tmmOne', 'rta');
-        checkLayerKeys(layers, 'n', 'd');
-        return this._rta(lambda_nm, theta_deg, polCode, { n0, ns, layers }, writePairLayers);
-    },
-
-    /**
-     * Deprecated, removed in 0.6.0: use rtaSpectrum(stack, wavelengths,
-     * { angle, pol }). R, T and A over a λ grid for both polarizations.
-     * @param {number[]} lambdas
-     * @param {[number,number][]} n0List  incident ñ per λ
-     * @param {[number,number][]} nsList  substrate ñ per λ
-     * @param {[number,number][][]} layerNK  [layer][λ] = ñ
-     * @param {number[]} thick   layer thicknesses (nm), length N
-     * @param {number}   theta_deg
-     * @returns {{Rs,Ts,As,Rp,Tp,Ap}} each a Float64Array(nLam)
-     */
-    tmmSpectrum(lambdas, n0List, nsList, layerNK, thick, theta_deg) {
-        warnOnce('tmmSpectrum', 'rtaSpectrum');
-        return rtaSpectrumWasm(this, { lambdas, n0List, nsList, layerNK, thick, theta_deg: [Number(theta_deg)] }, PAIRS);
+        writeStackLayers(buf, layers);
+        const outPtr = ptr + out * 8;
+        if (incoherent) {
+            buf.set(incoherent, 3 * N);
+            this._tmm_rta_mixed(lambda_nm, theta_deg, polCode | 0,
+                n0[0], n0[1], ns[0], ns[1], ptr, N, ptr + 3 * N * 8, outPtr);
+        } else {
+            this._tmm_rta(lambda_nm, theta_deg, polCode | 0,
+                n0[0], n0[1], ns[0], ns[1], ptr, N, outPtr);
+        }
+        return { R: buf[out], T: buf[out + 1], A: buf[out + 2] };
     },
 };
 
 /**
- * R, T and A in s and p over the grid: { Rs, Ts, As, Rp, Tp, Ap }. `indices`
- * says how the grid holds its indices (memory.js): PAIRS or STACK.
+ * The full grid returns { Rs, Ts, As, Rp, Tp, Ap }. For a coherent grid
+ * with pol 0 or 1 only that polarization is computed, as { R, T, A }.
  */
-export function rtaSpectrumWasm(wasm, grid, indices) {
+export function rtaSpectrumWasm(wasm, grid, pol) {
     const nLam = grid.lambdas.length;
-    return onGrid(wasm, grid, indices, ({ lead, out, read }) => {
-        const outs = RTA_KEYS.map(() => out(nLam));
-        wasm._tmm_rta_spectrum(...lead(), ...outs);
-        return named(RTA_KEYS, outs.map(ptr => read(ptr, nLam)));
+    const keys = pol === undefined ? RTA_KEYS : POLARIZED_KEYS;
+    return onGrid(wasm, grid, STACK, ({ lead, put, out, read }) => {
+        const outs = keys.map(() => out(nLam));
+        if (pol !== undefined) wasm._tmm_rta_spectrum_polarized(...lead(pol), ...outs);
+        else if (grid.incoherent) wasm._tmm_rta_spectrum_mixed(...lead(), put(grid.incoherent), ...outs);
+        else wasm._tmm_rta_spectrum(...lead(), ...outs);
+        return named(keys, outs.map(ptr => read(ptr, nLam)));
     });
 }

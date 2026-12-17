@@ -1,7 +1,7 @@
 /**
  * Persistent growing-layer evaluator vs the plain JavaScript TMM.
  *
- * growingEval() folds the completed stack once per (λ, pol) and keeps it in
+ * growingStack() folds the completed stack once per (λ, pol) and keeps it in
  * kernel memory; every sample() answers one thickness of the growing layer
  * across the whole wavelength grid. The oracle is the naive path: tmm() over
  * the full stack per (λ, thickness), with the reverse pass evaluated
@@ -9,31 +9,17 @@
  * changing the growing material via setTop() on a live handle, d = 0 (bare
  * completed stack), buffer reuse through sample(d, out), and free().
  *
- * Skips cleanly if tmm_kernel.wasm has not been built or predates the kernel.
+ * Skips cleanly if tmm_kernel.wasm has not been built.
  *
  *   node tests/growing_eval_equivalence.mjs
  */
 
-import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { tmm } from '../src/js/rta.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { n0 as n0c, ns as nsc, H, L, AG } from './cases.mjs';
+import { loadKernel } from './design.mjs';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
-
-if (!existsSync(WASM)) {
-    console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
-    process.exit(0);
-}
-
-const k = await instantiateTmmWasm(readFileSync(WASM));
-if (!k) { console.log('FAIL : instantiation returned null'); process.exit(1); }
-if (!k.hasGrowingEval()) {
-    console.log('SKIP : tmm_kernel.wasm predates the growing evaluator. Rebuild it.');
-    process.exit(0);
-}
+const k = await loadKernel();
 
 const ABS = 1e-9;   // R and T live in [0, 1]
 
@@ -50,8 +36,6 @@ function near(js, wa, label) {
     if (failures <= 10) console.log(`  FAIL ${label}: js=${js} wasm=${wa} diff=${diff}`);
 }
 
-const n0c = [1, 0], nsc = [1.52, 0];
-const H = [2.35, 0.0005], L = [1.46, 0], AG = [0.15, 3.2];
 const LAMBDAS = [420, 550, 700, 980, 1550];
 
 function thetaSubDeg(theta_deg) {
@@ -67,13 +51,10 @@ const BASES = {
 };
 const D_SAMPLES = [0, 0.5, 12, 58.5, 94.2, 275];
 
-const n0List = LAMBDAS.map(() => n0c);
-const nsList = LAMBDAS.map(() => nsc);
-
 // A d > 0 sample before setTop must throw, not return unwritten memory;
 // d ≤ 0 (the bare completed stack) needs no growing layer.
 {
-    const ev = k.growingEval(LAMBDAS, n0List, nsList, [], [], 0);
+    const ev = k.growingStack(stackOf(n0c, nsc, []), LAMBDAS);
     let threw = false;
     try { ev.sample(10); } catch (_) { threw = true; }
     checks++;
@@ -87,16 +68,15 @@ const nsList = LAMBDAS.map(() => nsc);
 }
 
 for (const [baseName, base] of Object.entries(BASES)) {
+    const stack = stackOf(n0c, nsc, base);
     for (const th of [0, 30, 60]) {
-        const layerNK = base.map(l => LAMBDAS.map(() => l.n));
-        const thick = base.map(l => l.d);
-        const ev = k.growingEval(LAMBDAS, n0List, nsList, layerNK, thick, th);
+        const ev = k.growingStack(stack, LAMBDAS, { angle: th });
         const thSub = thetaSubDeg(th);
         let out = null;   // reused across samples, as a scan loop would
         // Two growing materials on the SAME handle: setTop must fully replace
         // the previous top.
         for (const [ngName, ng] of [['H', H], ['Ag', AG]]) {
-            ev.setTop(LAMBDAS.map(() => ng));
+            ev.setTop(mediumOf(ng));
             for (const d of D_SAMPLES) {
                 out = ev.sample(d, out);
                 const full = [{ n: ng, d }, ...base];

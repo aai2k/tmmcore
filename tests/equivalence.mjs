@@ -22,34 +22,25 @@
  *   node tests/equivalence.mjs
  */
 
-import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { tmm } from '../src/js/rta.js';
 import { tmmThicknessJacobian, tmmThicknessHessian, tmmNeedleScan } from '../src/js/derivatives.js';
 import {
     omegaFromLambdaNm, tmmPhaseDispersion, tmmPhaseThicknessJacobian,
 } from '../src/js/phase.js';
 import { jetConstant, jetDivide, jetScale } from '../src/js/jet.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { loadKernel } from './design.mjs';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 import {
     n0, ns, STACKS, LAMBDAS, ANGLES, POLS, CANDIDATES, INTRA_FRACS,
     cauchyJet, DISPERSIVE, PHASE_STACKS, OVERFLOW_STACK, PHASE_SUBSTRATE, PHASE_GRID,
 } from './cases.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
-
-if (!existsSync(WASM)) {
-    console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
-    process.exit(0);
-}
-
 const ABS_RTA = 1e-9;      // R, T, A live in [0,1]
 const REL_DERIV = 1e-7;    // analytic derivatives span many orders of magnitude
 const ABS_DERIV = 1e-12;
 
-const mk = rows => rows.map(([n, d]) => ({ n, d }));
+const candidates = CANDIDATES.map(mediumOf);
+const incidence = ANGLES.flatMap(angle => POLS.map(([pol]) => ({ angle, pol })));
 
 // ── Comparison ───────────────────────────────────────────────────────────────
 
@@ -79,8 +70,16 @@ const nearAll = (js, wa, kind, label) => {
     for (let i = 0; i < js.length; i++) near(js[i], wa[i], kind, `${label}[${i}]`);
 };
 
-// The needle output inside every layer, JavaScript against WebAssembly.
-function nearIntra(na, nb, at) {
+// The needle output at the interfaces and inside every layer.
+function nearNeedles(na, nb, at) {
+    for (let pos = 0; pos < na.gaps.length; pos++) {
+        for (let c = 0; c < CANDIDATES.length; c++) {
+            const g = na.gaps[pos][c], h = nb.gaps[pos][c];
+            near(g.dR, h.dR, 'deriv', `${at} needle[${pos}][${c}] dR`);
+            near(g.dT, h.dT, 'deriv', `${at} needle[${pos}][${c}] dT`);
+            near(g.dA, h.dA, 'deriv', `${at} needle[${pos}][${c}] dA`);
+        }
+    }
     const entries = na.intra.flatMap((row, layer) => row.flatMap(({ frac, perCand }, f) =>
         perCand.map((g, c) => [`${at} intra[${layer}] at ${frac} [${c}]`, g, nb.intra[layer][f].perCand[c]])));
     for (const [where, g, h] of entries) {
@@ -90,50 +89,39 @@ function nearIntra(na, nb, at) {
 
 // ── Run ──────────────────────────────────────────────────────────────────────
 
-const k = await instantiateTmmWasm(readFileSync(WASM));
-if (!k) { console.log('FAIL : instantiation returned null'); process.exit(1); }
+const k = await loadKernel();
 
 for (const [stackName, rows] of Object.entries(STACKS)) {
-    const layers = mk(rows);
+    const layers = rows.map(([n, d]) => ({ n, d }));
+    const stack = stackOf(n0, ns, layers);
     for (const lam of LAMBDAS) {
-        for (const th of ANGLES) {
-            for (const [pol, code] of POLS) {
-                const at = `${stackName} λ=${lam} θ=${th} ${pol}`;
+        for (const options of incidence) {
+            const { angle: th, pol } = options;
+            const at = `${stackName} λ=${lam} θ=${th} ${pol}`;
 
-                const a = tmm(lam, th, pol, n0, ns, layers);
-                const b = k.tmmOne(lam, th, code, n0, ns, layers);
-                near(a.R, b.R, 'rta', `${at} R`);
-                near(a.T, b.T, 'rta', `${at} T`);
-                near(a.A, b.A, 'rta', `${at} A`);
+            const a = tmm(lam, th, pol, n0, ns, layers);
+            const b = k.rta(stack, lam, options);
+            near(a.R, b.R, 'rta', `${at} R`);
+            near(a.T, b.T, 'rta', `${at} T`);
+            near(a.A, b.A, 'rta', `${at} A`);
 
-                const ja = tmmThicknessJacobian(lam, th, pol, n0, ns, layers);
-                const jb = k.tmmJacobian(lam, th, code, n0, ns, layers);
-                nearAll(ja.dRdd, jb.dRdd, 'deriv', `${at} dR/dd`);
-                nearAll(ja.dTdd, jb.dTdd, 'deriv', `${at} dT/dd`);
-                nearAll(ja.dAdd, jb.dAdd, 'deriv', `${at} dA/dd`);
+            const ja = tmmThicknessJacobian(lam, th, pol, n0, ns, layers);
+            const jb = k.jacobian(stack, lam, options);
+            nearAll(ja.dRdd, jb.dRdd, 'deriv', `${at} dR/dd`);
+            nearAll(ja.dTdd, jb.dTdd, 'deriv', `${at} dT/dd`);
+            nearAll(ja.dAdd, jb.dAdd, 'deriv', `${at} dA/dd`);
 
-                if (k.hasHessian()) {
-                    const ha = tmmThicknessHessian(lam, th, pol, n0, ns, layers);
-                    const hb = k.tmmHessian(lam, th, code, n0, ns, layers);
-                    for (let i = 0; i < ha.N; i++) {
-                        nearAll(ha.d2Rdd[i], hb.d2Rdd[i], 'deriv', `${at} d²R[${i}]`);
-                        nearAll(ha.d2Tdd[i], hb.d2Tdd[i], 'deriv', `${at} d²T[${i}]`);
-                        nearAll(ha.d2Add[i], hb.d2Add[i], 'deriv', `${at} d²A[${i}]`);
-                    }
-                }
-
-                const na = tmmNeedleScan(lam, th, pol, n0, ns, layers, CANDIDATES, INTRA_FRACS);
-                const nb = k.tmmNeedleScan(lam, th, code, n0, ns, layers, CANDIDATES, INTRA_FRACS);
-                for (let pos = 0; pos < na.gaps.length; pos++) {
-                    for (let c = 0; c < CANDIDATES.length; c++) {
-                        const g = na.gaps[pos][c], h = nb.gaps[pos][c];
-                        near(g.dR, h.dR, 'deriv', `${at} needle[${pos}][${c}] dR`);
-                        near(g.dT, h.dT, 'deriv', `${at} needle[${pos}][${c}] dT`);
-                        near(g.dA, h.dA, 'deriv', `${at} needle[${pos}][${c}] dA`);
-                    }
-                }
-                nearIntra(na, nb, at);
+            const ha = tmmThicknessHessian(lam, th, pol, n0, ns, layers);
+            const hb = k.hessian(stack, lam, options);
+            for (let i = 0; i < ha.N; i++) {
+                nearAll(ha.d2Rdd[i], hb.d2Rdd[i], 'deriv', `${at} d²R[${i}]`);
+                nearAll(ha.d2Tdd[i], hb.d2Tdd[i], 'deriv', `${at} d²T[${i}]`);
+                nearAll(ha.d2Add[i], hb.d2Add[i], 'deriv', `${at} d²A[${i}]`);
             }
+
+            const na = tmmNeedleScan(lam, th, pol, n0, ns, layers, CANDIDATES, INTRA_FRACS);
+            const nb = k.needleScan(stack, lam, { ...options, candidates, fractions: INTRA_FRACS });
+            nearNeedles(na, nb, at);
         }
     }
 }
@@ -170,198 +158,188 @@ function comparePhaseSide(a, b, label) {
     for (const key of PHASE_KEYS) nearPhase(a[key], b[key], `${label}.${key}`);
 }
 
-if (!k.hasPhase()) {
-    console.log('\nNOTE : this .wasm predates the phase kernel; phase checks skipped.');
-} else {
-    for (const [stackName, rows] of Object.entries(PHASE_STACKS)) {
-        for (const lam of LAMBDAS) {
-            const omega = omegaFromLambdaNm(lam);
-            const jetFor = name => cauchyJet(lam, omega, DISPERSIVE[name]);
-            const layers = rows.map(([name, d]) => ({ nJet: jetFor(name), d }));
-            const n0Jet = jetConstant(1);
-            const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
-            for (const th of ANGLES) {
-                for (const [pol, code] of POLS) {
-                    const at = `${stackName} λ=${lam} θ=${th} ${pol}`;
+const PHASE_DERIVATIVES = ['dPhaseDeg', 'dGd', 'dGdd', 'dTod', 'dLogMagnitudeSquared'];
 
-                    const a = tmmPhaseDispersion(lam, th, pol, n0Jet, nsJet, layers);
-                    const b = k.tmmPhaseOne(lam, th, code, n0Jet, nsJet, layers);
-                    comparePhaseSide(a.r, b.r, `${at} r`);
-                    comparePhaseSide(a.t, b.t, `${at} t`);
-
-                    const ja = tmmPhaseThicknessJacobian(lam, th, pol, n0Jet, nsJet, layers);
-                    const jb = k.tmmPhaseJacobian(lam, th, code, n0Jet, nsJet, layers);
-                    for (const s of ['r', 't']) {
-                        comparePhaseSide(ja[s], jb[s], `${at} ${s} (jac)`);
-                        if (!ja[s] || !jb[s]) continue;
-                        for (const q of ['dPhaseDeg', 'dGd', 'dGdd', 'dTod',
-                            'dLogMagnitudeSquared']) {
-                            for (let i = 0; i < layers.length; i++) {
-                                nearPhase(ja[s][q][i], jb[s][q][i], `${at} ${s}.${q}[${i}]`);
-                            }
-                        }
-                    }
-
-                    // An embedded stack at a fixed external angle: the internal
-                    // sine disperses, so it arrives as a jet of its own.
-                    const externalSine = Math.sin(th * Math.PI / 180);
-                    const sinTheta0Jet = jetDivide(
-                        jetScale(jetConstant(1), externalSine), nsJet);
-                    const options = { sinTheta0Jet };
-                    const ea = tmmPhaseDispersion(lam, th, pol, nsJet, n0Jet, layers, options);
-                    const eb = k.tmmPhaseOne(lam, th, code, nsJet, n0Jet, layers, options);
-                    comparePhaseSide(ea.r, eb.r, `${at} embedded r`);
-                    comparePhaseSide(ea.t, eb.t, `${at} embedded t`);
-                }
-            }
+function comparePhaseDerivatives(a, b, count, label, offset = 0) {
+    if (!a || !b) return; // comparePhaseSide checks validity before derivatives.
+    for (const key of PHASE_DERIVATIVES) {
+        for (let j = 0; j < count; j++) {
+            nearPhase(a[key][j], b[key][offset + j], `${label}.${key}[${j}]`);
         }
     }
+}
 
-    // Batched grid against the point evaluator, which is where a layout mistake
-    // in the [layer][λ] packing would show up.
-    const gridLambdas = PHASE_GRID;
-    const gridRows = PHASE_STACKS['chirped 12-layer'];
-    const thick = gridRows.map(([, d]) => d);
-    const omegas = gridLambdas.map(omegaFromLambdaNm);
-    const jetAt = (name, i) => cauchyJet(gridLambdas[i], omegas[i], DISPERSIVE[name]);
-    const n0Jets = gridLambdas.map(() => jetConstant(1));
-    const nsJets = gridLambdas.map((lam, i) => cauchyJet(lam, omegas[i], PHASE_SUBSTRATE));
-    const layerJets = gridRows.map(([name]) => gridLambdas.map((_, i) => jetAt(name, i)));
-    for (const [pol, code] of POLS) {
-        const batch = k.tmmPhaseSpectrum(gridLambdas, n0Jets, nsJets, layerJets, thick, 22.5, code);
-        for (let i = 0; i < gridLambdas.length; i++) {
-            const layers = gridRows.map(([name, d], j) => ({ nJet: layerJets[j][i], d }));
-            const point = tmmPhaseDispersion(gridLambdas[i], 22.5, pol,
-                n0Jets[i], nsJets[i], layers);
+function compareBatchSide(point, batch, i, label) {
+    for (const key of ['phaseRad', 'gd', 'gdd', 'tod', 'magnitudeSquared']) {
+        nearPhase(point[key], batch[key][i], `${label}.${key}`);
+    }
+}
+
+const jetStack = (incident, substrate, layers) => ({
+    incident: { n: incident },
+    substrate: { n: substrate },
+    layers: layers.map(({ nJet, d }) => ({ n: nJet, d })),
+});
+
+for (const [stackName, rows] of Object.entries(PHASE_STACKS)) {
+    for (const lam of LAMBDAS) {
+        const omega = omegaFromLambdaNm(lam);
+        const jetFor = name => cauchyJet(lam, omega, DISPERSIVE[name]);
+        const layers = rows.map(([name, d]) => ({ nJet: jetFor(name), d }));
+        const n0Jet = jetConstant(1);
+        const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
+        const stack = jetStack(n0Jet, nsJet, layers);
+        const embedded = jetStack(nsJet, n0Jet, layers);
+        for (const options of incidence) {
+            const { angle: th, pol } = options;
+            const at = `${stackName} λ=${lam} θ=${th} ${pol}`;
+
+            const a = tmmPhaseDispersion(lam, th, pol, n0Jet, nsJet, layers);
+            const b = k.phase(stack, lam, options);
+            comparePhaseSide(a.r, b.r, `${at} r`);
+            comparePhaseSide(a.t, b.t, `${at} t`);
+
+            const ja = tmmPhaseThicknessJacobian(lam, th, pol, n0Jet, nsJet, layers);
+            const jb = k.phaseJacobian(stack, lam, options);
             for (const s of ['r', 't']) {
-                for (const key of ['phaseRad', 'gd', 'gdd', 'tod', 'magnitudeSquared']) {
-                    nearPhase(point[s][key], batch[s][key][i],
-                        `batch ${pol} λ=${gridLambdas[i]} ${s}.${key}`);
-                }
+                comparePhaseSide(ja[s], jb[s], `${at} ${s} (jac)`);
+                comparePhaseDerivatives(ja[s], jb[s], layers.length, `${at} ${s}`);
+            }
+
+            // An embedded stack at a fixed external angle: the internal
+            // sine disperses, so it arrives as a jet of its own.
+            const externalSine = Math.sin(th * Math.PI / 180);
+            const sinTheta0Jet = jetDivide(
+                jetScale(jetConstant(1), externalSine), nsJet);
+            const ea = tmmPhaseDispersion(lam, th, pol, nsJet, n0Jet, layers, { sinTheta0Jet });
+            const eb = k.phase(embedded, lam, { sine: sinTheta0Jet, pol });
+            comparePhaseSide(ea.r, eb.r, `${at} embedded r`);
+            comparePhaseSide(ea.t, eb.t, `${at} embedded t`);
+        }
+    }
+}
+
+// Batched grid against the point evaluator, which is where a layout mistake
+// in the [layer][λ] packing would show up.
+const omegas = PHASE_GRID.map(omegaFromLambdaNm);
+const n0Jets = PHASE_GRID.map(() => jetConstant(1));
+const nsJets = PHASE_GRID.map((lam, i) => cauchyJet(lam, omegas[i], PHASE_SUBSTRATE));
+const gridLayers = rows => rows.map(([name, d]) => ({
+    nJet: PHASE_GRID.map((lam, i) => cauchyJet(lam, omegas[i], DISPERSIVE[name])), d,
+}));
+const layersAt = (grid, i) => grid.map(({ nJet, d }) => ({ nJet: nJet[i], d }));
+
+{
+    const grid = gridLayers(PHASE_STACKS['chirped 12-layer']);
+    const stack = jetStack(n0Jets, nsJets, grid);
+    for (const [pol] of POLS) {
+        const batch = k.phaseSpectrum(stack, PHASE_GRID, { angle: 22.5, pol });
+        for (const [i, lam] of PHASE_GRID.entries()) {
+            const point = tmmPhaseDispersion(lam, 22.5, pol, n0Jets[i], nsJets[i], layersAt(grid, i));
+            for (const s of ['r', 't']) {
+                compareBatchSide(point[s], batch[s], i, `batch ${pol} λ=${lam} ${s}`);
             }
         }
     }
+}
 
-    // The batched Jacobian against the point Jacobian, on a grid and on a stack
-    // holding a zero-thickness layer whose derivative slot must survive.
-    if (!k.hasPhaseJacobianSpectrum()) {
-        console.log('\nNOTE : this .wasm predates the batched phase Jacobian; its checks skipped.');
-    } else {
-        for (const stackName of ['chirped 12-layer', 'with a zero layer']) {
-            const rows = PHASE_STACKS[stackName];
-            const stackThick = rows.map(([, d]) => d);
-            const stackJets = rows.map(([name]) => gridLambdas.map((_, i) => jetAt(name, i)));
-            for (const [pol, code] of POLS) {
-                const batch = k.tmmPhaseJacobianSpectrum(
-                    gridLambdas, n0Jets, nsJets, stackJets, stackThick, 22.5, code);
-                for (let i = 0; i < gridLambdas.length; i++) {
-                    const layers = rows.map(([, d], j) => ({ nJet: stackJets[j][i], d }));
-                    const point = tmmPhaseThicknessJacobian(gridLambdas[i], 22.5, pol,
-                        n0Jets[i], nsJets[i], layers);
-                    for (const s of ['r', 't']) {
-                        const at = `batched jacobian ${stackName} ${pol} λ=${gridLambdas[i]} ${s}`;
-                        for (const key of ['phaseRad', 'gd', 'gdd', 'tod', 'magnitudeSquared']) {
-                            nearPhase(point[s][key], batch[s][key][i], `${at}.${key}`);
-                        }
-                        for (const q of ['dPhaseDeg', 'dGd', 'dGdd', 'dTod',
-                            'dLogMagnitudeSquared']) {
-                            for (let j = 0; j < layers.length; j++) {
-                                nearPhase(point[s][q][j], batch[s][q][i * layers.length + j],
-                                    `${at}.${q}[${j}]`);
-                            }
-                        }
-                    }
-                }
+// The batched Jacobian against the point Jacobian, on a grid and on a stack
+// holding a zero-thickness layer whose derivative slot must survive.
+for (const stackName of ['chirped 12-layer', 'with a zero layer']) {
+    const grid = gridLayers(PHASE_STACKS[stackName]);
+    const stack = jetStack(n0Jets, nsJets, grid);
+    for (const [pol] of POLS) {
+        const batch = k.phaseJacobianSpectrum(stack, PHASE_GRID, { angle: 22.5, pol });
+        for (const [i, lam] of PHASE_GRID.entries()) {
+            const layers = layersAt(grid, i);
+            const point = tmmPhaseThicknessJacobian(lam, 22.5, pol, n0Jets[i], nsJets[i], layers);
+            for (const s of ['r', 't']) {
+                const at = `batched jacobian ${stackName} ${pol} λ=${lam} ${s}`;
+                compareBatchSide(point[s], batch[s], i, at);
+                comparePhaseDerivatives(point[s], batch[s], layers.length, at, i * layers.length);
             }
         }
     }
+}
 
-    // The rescaled path. The matrix product of this stack runs past the rescale
-    // threshold. The Jacobian carries binary exponents through its prefix and
-    // suffix products, the point evaluator rescales its one product, and the
-    // two reach the coefficient by different roundings. The derivatives must
-    // come back, and the point call, the kernel and the batched kernel must
-    // agree on them.
-    //
-    // The q-th frequency order of each coefficient is a difference of terms of
-    // order GD^q, GD the group delay through the whole stack, about 800 fs
-    // here; its thickness derivative, of terms of order |Q|·GD^q with Q = dδ/dd
-    // of the opaque layers. That cancellation, not round-off in the result,
-    // sets how closely two roundings of the same quantity can agree, and the
-    // derivatives of r with respect to the opaque layers are zero up to exactly
-    // that noise; those of t are not, since t falls and turns with each one.
-    {
-        const lam = 550;
-        const omega = omegaFromLambdaNm(lam);
-        const n0Jet = jetConstant(1);
-        const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
-        const rows = OVERFLOW_STACK;
-        const stackThick = rows.map(([, d]) => d);
-        const layers = rows.map(([name, d]) => ({
-            nJet: cauchyJet(lam, omega, DISPERSIVE[name]), d,
-        }));
-        const point = tmmPhaseDispersion(lam, 0, 's', n0Jet, nsJet, layers);
-        const jacobian = tmmPhaseThicknessJacobian(lam, 0, 's', n0Jet, nsJet, layers);
-        const kernel = k.tmmPhaseJacobian(lam, 0, 0, n0Jet, nsJet, layers);
-        const groupDelay = Math.abs(point.t.gd);
-        const opaque = DISPERSIVE.K;
-        const phasePerNm = 2 * Math.PI * Math.hypot(opaque[0], opaque[3]) / lam;
-        const cancellation = 64 * Number.EPSILON;
-        const BASE = { phaseRad: 0, phaseDeg: 0, gd: 1, gdd: 2, tod: 3, magnitudeSquared: 0 };
-        const DERIVATIVES = { dPhaseDeg: 0, dGd: 1, dGdd: 2, dTod: 3, dLogMagnitudeSquared: 0 };
-        const baseFloor = order => Math.max(ABS_DERIV, cancellation * groupDelay ** order);
-        const derivativeFloor = order =>
-            Math.max(ABS_DERIV, cancellation * phasePerNm * groupDelay ** order);
-        // [side, quantity, frequency order, layer] for every derivative entry.
-        const entries = ['r', 't'].flatMap(side => Object.entries(DERIVATIVES).flatMap(
-            ([quantity, order]) => layers.map((_, j) => [side, quantity, order, j])));
-        for (const side of ['r', 't']) {
-            for (const [key, order] of Object.entries(BASE)) {
-                nearPhase(point[side][key], jacobian[side][key], `rescaled ${side} base.${key}`,
-                    baseFloor(order));
-                nearPhase(jacobian[side][key], kernel[side][key], `rescaled ${side} kernel.${key}`,
-                    baseFloor(order));
-            }
-        }
-        for (const [side, quantity, order, j] of entries) {
-            nearPhase(jacobian[side][quantity][j], kernel[side][quantity][j],
-                `rescaled ${side}.${quantity}[${j}]`, derivativeFloor(order));
-        }
-
-        if (k.hasPhaseJacobianSpectrum()) {
-            const batch = k.tmmPhaseJacobianSpectrum(
-                [lam], [n0Jet], [nsJet],
-                rows.map(([name]) => [cauchyJet(lam, omega, DISPERSIVE[name])]),
-                stackThick, 0, 0);
-            for (const side of ['r', 't']) {
-                nearPhase(kernel[side].magnitudeSquared, batch[side].magnitudeSquared[0],
-                    `rescaled batched ${side}.magnitudeSquared`);
-            }
-            for (const [side, quantity, order, j] of entries) {
-                nearPhase(kernel[side][quantity][j], batch[side][quantity][j],
-                    `rescaled batched ${side}.${quantity}[${j}]`, derivativeFloor(order));
-            }
+// The rescaled path. The matrix product of this stack runs past the rescale
+// threshold. The Jacobian carries binary exponents through its prefix and
+// suffix products, the point evaluator rescales its one product, and the
+// two reach the coefficient by different roundings. The derivatives must
+// come back, and the point call, the kernel and the batched kernel must
+// agree on them.
+//
+// The q-th frequency order of each coefficient is a difference of terms of
+// order GD^q, GD the group delay through the whole stack, about 800 fs
+// here; its thickness derivative, of terms of order |Q|·GD^q with Q = dδ/dd
+// of the opaque layers. That cancellation, not round-off in the result,
+// sets how closely two roundings of the same quantity can agree, and the
+// derivatives of r with respect to the opaque layers are zero up to exactly
+// that noise; those of t are not, since t falls and turns with each one.
+{
+    const lam = 550;
+    const omega = omegaFromLambdaNm(lam);
+    const n0Jet = jetConstant(1);
+    const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
+    const layers = OVERFLOW_STACK.map(([name, d]) => ({
+        nJet: cauchyJet(lam, omega, DISPERSIVE[name]), d,
+    }));
+    const point = tmmPhaseDispersion(lam, 0, 's', n0Jet, nsJet, layers);
+    const jacobian = tmmPhaseThicknessJacobian(lam, 0, 's', n0Jet, nsJet, layers);
+    const kernel = k.phaseJacobian(jetStack(n0Jet, nsJet, layers), lam, { pol: 's' });
+    const groupDelay = Math.abs(point.t.gd);
+    const opaque = DISPERSIVE.K;
+    const phasePerNm = 2 * Math.PI * Math.hypot(opaque[0], opaque[3]) / lam;
+    const cancellation = 64 * Number.EPSILON;
+    const BASE = { phaseRad: 0, phaseDeg: 0, gd: 1, gdd: 2, tod: 3, magnitudeSquared: 0 };
+    const DERIVATIVES = { dPhaseDeg: 0, dGd: 1, dGdd: 2, dTod: 3, dLogMagnitudeSquared: 0 };
+    const baseFloor = order => Math.max(ABS_DERIV, cancellation * groupDelay ** order);
+    const derivativeFloor = order =>
+        Math.max(ABS_DERIV, cancellation * phasePerNm * groupDelay ** order);
+    // [side, quantity, frequency order, layer] for every derivative entry.
+    const entries = ['r', 't'].flatMap(side => Object.entries(DERIVATIVES).flatMap(
+        ([quantity, order]) => layers.map((_, j) => [side, quantity, order, j])));
+    for (const side of ['r', 't']) {
+        for (const [key, order] of Object.entries(BASE)) {
+            nearPhase(point[side][key], jacobian[side][key], `rescaled ${side} base.${key}`,
+                baseFloor(order));
+            nearPhase(jacobian[side][key], kernel[side][key], `rescaled ${side} kernel.${key}`,
+                baseFloor(order));
         }
     }
+    for (const [side, quantity, order, j] of entries) {
+        nearPhase(jacobian[side][quantity][j], kernel[side][quantity][j],
+            `rescaled ${side}.${quantity}[${j}]`, derivativeFloor(order));
+    }
 
-    // The point path skips negative thickness. The Jacobian must report the
-    // same base coefficient and reserve a zero derivative at that layer index.
-    {
-        const lam = 550;
-        const omega = omegaFromLambdaNm(lam);
-        const n0Jet = jetConstant(1);
-        const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
-        const layers = PHASE_STACKS['with a negative layer']
-            .map(([name, d]) => ({ nJet: cauchyJet(lam, omega, DISPERSIVE[name]), d }));
-        const point = tmmPhaseDispersion(lam, 0, 's', n0Jet, nsJet, layers);
-        const jacobian = tmmPhaseThicknessJacobian(lam, 0, 's', n0Jet, nsJet, layers);
-        for (const side of ['r', 't']) {
-            comparePhaseSide(point[side], jacobian[side], `negative thickness ${side} base`);
-            for (const quantity of ['dPhaseDeg', 'dGd', 'dGdd', 'dTod',
-                'dLogMagnitudeSquared']) {
-                nearPhase(jacobian[side][quantity][1], 0,
-                    `negative thickness ${side}.${quantity}[1]`);
-            }
+    const grid = layers.map(({ nJet, d }) => ({ nJet: [nJet], d }));
+    const batch = k.phaseJacobianSpectrum(jetStack([n0Jet], [nsJet], grid), [lam], { pol: 's' });
+    for (const side of ['r', 't']) {
+        nearPhase(kernel[side].magnitudeSquared, batch[side].magnitudeSquared[0],
+            `rescaled batched ${side}.magnitudeSquared`);
+    }
+    for (const [side, quantity, order, j] of entries) {
+        nearPhase(kernel[side][quantity][j], batch[side][quantity][j],
+            `rescaled batched ${side}.${quantity}[${j}]`, derivativeFloor(order));
+    }
+}
+
+// The point path skips negative thickness. The Jacobian must report the
+// same base coefficient and reserve a zero derivative at that layer index.
+{
+    const lam = 550;
+    const omega = omegaFromLambdaNm(lam);
+    const n0Jet = jetConstant(1);
+    const nsJet = cauchyJet(lam, omega, PHASE_SUBSTRATE);
+    const layers = PHASE_STACKS['with a negative layer']
+        .map(([name, d]) => ({ nJet: cauchyJet(lam, omega, DISPERSIVE[name]), d }));
+    const point = tmmPhaseDispersion(lam, 0, 's', n0Jet, nsJet, layers);
+    const jacobian = tmmPhaseThicknessJacobian(lam, 0, 's', n0Jet, nsJet, layers);
+    for (const side of ['r', 't']) {
+        comparePhaseSide(point[side], jacobian[side], `negative thickness ${side} base`);
+        for (const quantity of PHASE_DERIVATIVES) {
+            nearPhase(jacobian[side][quantity][1], 0,
+                `negative thickness ${side}.${quantity}[1]`);
         }
     }
 }

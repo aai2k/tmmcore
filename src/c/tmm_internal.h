@@ -17,7 +17,7 @@
  *                  after each deposited layer, a growing stack over a grid
  *   derivatives.c  the thickness Jacobian, the thickness Hessian and the
  *                  needle scan
- *   phase.c        phase, GD, GDD and TOD, and their thickness derivatives
+ *   phase.c        coefficient jets, phase, GD, GDD, TOD and thickness derivatives
  *   jet.c          the Taylor-jet arithmetic, over a grid of jets
  *
  * This header holds what they share: complex numbers, 2×2 matrices, Snell's
@@ -182,7 +182,7 @@ static inline void layers_at(const grid_layout *g, int li, double *layers) {
 /* ── Snell's law: cosθ_j from incident (n0, θ0) into medium nj ──────────────
  * The transverse invariant is Re(n0) sinθ0: Macleod's real n0 sinθ0 (5th ed.,
  * Eq. 2.85 and Eqs. 10.5-10.7), taken from the real part of an absorbing
- * incident index as Essential Macleod does. That medium carries a wave whose
+ * incident index. That medium carries a wave whose
  * amplitude falls along the normal only, and every medium's cosθ follows from
  * that one real invariant. Mirrors incidence / snellCosTheta /
  * incidentCosTheta in primitives.js. */
@@ -368,6 +368,9 @@ static inline jet jread(const double *p) {
     jet j;
     for (int i = 0; i < JET_N; i++) j.c[i] = cmk(p[2 * i], p[2 * i + 1]);
     return j;
+}
+static inline void jwrite(double *p, jet a) {
+    for (int i = 0; i < JET_N; i++) { p[2 * i] = a.c[i].re; p[2 * i + 1] = a.c[i].im; }
 }
 static inline jet jadd(jet a, jet b) {
     jet o; for (int i = 0; i < JET_N; i++) o.c[i] = cadd(a.c[i], b.c[i]); return o;

@@ -9,31 +9,17 @@
  * angle. Reciprocity makes the two formulations equal analytically; float64
  * grouping leaves ULP-level noise, far under the tolerance.
  *
- * Skips cleanly if tmm_kernel.wasm has not been built or predates the kernels.
+ * Skips cleanly if tmm_kernel.wasm has not been built.
  *
  *   node tests/growing_equivalence.mjs
  */
 
-import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { tmm } from '../src/js/rta.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { n0, ns, H, L, AG } from './cases.mjs';
+import { loadKernel } from './design.mjs';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
-
-if (!existsSync(WASM)) {
-    console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
-    process.exit(0);
-}
-
-const k = await instantiateTmmWasm(readFileSync(WASM));
-if (!k) { console.log('FAIL : instantiation returned null'); process.exit(1); }
-if (!k.hasGrowingKernels()) {
-    console.log('SKIP : tmm_kernel.wasm predates the growing-stack kernels. Rebuild it.');
-    process.exit(0);
-}
+const k = await loadKernel();
 
 const ABS = 1e-9;   // R and T live in [0, 1]
 
@@ -49,9 +35,6 @@ function near(js, wa, label) {
     failures++;
     if (failures <= 10) console.log(`  FAIL ${label}: js=${js} wasm=${wa} diff=${diff}`);
 }
-
-const n0 = [1, 0], ns = [1.52, 0];
-const H = [2.35, 0.0005], L = [1.46, 0], AG = [0.15, 3.2];
 
 /** Refracted-ray angle in the substrate, real-part Snell (cases stay far from grazing). */
 function thetaSubDeg(theta_deg) {
@@ -73,11 +56,12 @@ const GROWING = [['H', H], ['L', L], ['Ag', AG]];
 const D_SAMPLES = [0, 0.5, 12, 58.5, 94.2, 130, 275];
 
 for (const [baseName, base] of Object.entries(BASES)) {
+    const stack = stackOf(n0, ns, base);
     for (const lam of [400, 550, 1064]) {
         for (const th of [0, 30, 60]) {
             for (const [ngName, ng] of GROWING) {
                 const label = `${baseName} +${ngName} λ=${lam} θ=${th}`;
-                const got = k.monitorCurve(lam, th, n0, ns, base, ng, D_SAMPLES);
+                const got = k.monitorCurve(stack, lam, { angle: th, top: mediumOf(ng), thicknesses: D_SAMPLES });
                 const thSub = thetaSubDeg(th);
                 D_SAMPLES.forEach((d, i) => {
                     const full = [{ n: ng, d }, ...base];
@@ -111,12 +95,9 @@ const RUNS = {
 const LAMBDAS = [420, 550, 700, 980];
 
 for (const [runName, dep] of Object.entries(RUNS)) {
+    const finished = stackOf(n0, ns, [...dep].reverse());
     for (const th of [0, 45]) {
-        const layerNK = dep.map(l => LAMBDAS.map(() => l.n));
-        const thick = dep.map(l => l.d);
-        const n0List = LAMBDAS.map(() => n0);
-        const nsList = LAMBDAS.map(() => ns);
-        const got = k.depositionSpectra(LAMBDAS, n0List, nsList, layerNK, thick, th);
+        const got = k.depositionSpectra(finished, LAMBDAS, { angle: th });
         const thSub = thetaSubDeg(th);
         for (let step = 1; step <= dep.length; step++) {
             const stack = dep.slice(0, step).filter(l => l.d > 0).reverse();
@@ -139,7 +120,7 @@ for (const [runName, dep] of Object.entries(RUNS)) {
 }
 
 // An empty run deposits nothing, so every output has no entries.
-const empty = k.depositionSpectra(LAMBDAS, LAMBDAS.map(() => n0), LAMBDAS.map(() => ns), [], [], 0);
+const empty = k.depositionSpectra(stackOf(n0, ns, []), LAMBDAS);
 for (const [key, values] of Object.entries(empty)) {
     checks++;
     if (values.length === 0) continue;

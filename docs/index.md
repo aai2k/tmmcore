@@ -1,84 +1,52 @@
 # tmmcore
 
-Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives.
-
-Takes a stack of layers and returns reflectance, transmittance and absorptance for absorbing and dispersive materials, at any angle of incidence, in s and p polarization. Alongside the spectra it returns the exact thickness Jacobian, the exact thickness Hessian, and the needle-insertion P-function.
-
-![Reflectance of a quarter-wave stack over wavelength and angle of incidence](img/angle-map.svg)
+Calculate reflectance, transmittance and absorptance for a thin-film stack, from a single coated surface to a plate coated on both faces. The [API reference](api.md) shows the same calculation in four languages.
 
 <div class="grid cards" markdown>
 
--   __Analytic derivatives__
+-   __JavaScript__
 
-    The thickness Jacobian, the thickness Hessian and the needle P-function, computed exactly rather than by finite differences.
+    Node, browsers and WebAssembly.
 
--   __Phase dispersion__
-
-    Group delay, GDD and TOD as exact frequency derivatives, so they do not depend on the wavelength grid. Their thickness derivatives come from the same call.
-
--   __Node and the browser__
-
-    JavaScript with no dependencies, and an optional WebAssembly build of the C.
+    [Guide](getting-started.md) · [Examples](examples.md)
 
 -   __Python__
 
-    The same C kernel as a wheel for your platform, with numpy arrays in and out. See [Python](python.md).
+    NumPy arrays and a C kernel.
 
--   __C99__
-
-    The kernel needs only libm and compiles as one file.
+    [Guide](python.md) · [Examples](python-examples.md)
 
 -   __Rust__
 
-    A native Rust crate with typed stacks, spectra and Taylor jets. See [Rust](rust.md).
+    Typed stacks and wavelength grids.
 
--   __Checkable__
+    [Guide](rust.md) · [Examples](rust-examples.md)
 
-    Four commands, needing only Node, rerun the accuracy checks in [Validation](validation.md).
+-   __C__
+
+    C99 and a single public header.
+
+    [Guide](c.md) · [Examples](c-examples.md)
 
 </div>
 
-## Install
+## Choose a calculation
 
-```bash
-npm install tmmcore
-```
-
-The WebAssembly binary ships prebuilt, so nothing is compiled at install time. For Python, `pip install tmmcore`.
-
-## A first calculation
-
-```js
-import { rta } from 'tmmcore';
-
-// A quarter-wave MgF2 layer on glass, at 550 nm, normal incidence.
-const stack = {
-    incident: 1.0,                                // ñ = n, or { n, k }
-    substrate: 1.52,
-    layers: [{ n: 1.38, d: 550 / (4 * 1.38) }],   // quarter wave, thickness in nm
-};
-
-const { R, T, A } = rta(stack, 550);
-
-console.log(R);   // 0.012600790214630274
-```
-
-That value has a closed form, $R = \left(\frac{n_0 n_s - n_1^2}{n_0 n_s + n_1^2}\right)^2$; [Validation](validation.md#closed-forms) compares the two.
-
-## Implementations
-
-| | |
+| Task | Start with |
 |---|---|
-| **JavaScript** | The reference implementation. No dependencies. |
-| **C** | A line-by-line port of the JavaScript. C99, libm only. |
-| **WebAssembly** | The C, compiled. Opt-in, and over a wavelength grid about an order of magnitude faster than the JavaScript. |
-| **Python** | The C, compiled for your platform and called through ctypes. |
+| Find R, T and A at one wavelength or across a band | [Power and spectra](api.md#r-t-and-a) |
+| Include light returning from the back of a thick plate | [Incoherent layers](api.md#incoherent-layers) |
+| Vary thicknesses or insert a layer | [Thickness derivatives](api.md#thickness-derivatives) and [needle scan](api.md#needle-scan) |
+| Calculate phase, group delay, GDD and TOD | [Phase and dispersion](api.md#phase-gd-gdd-and-tod) |
+| Follow a coating as it grows | [Monitoring and deposition](api.md#monitoring-and-deposition) |
 
-The C matches the JavaScript to float64 round-off, and `npm test` checks it.
+[![Reflectance of a quarter-wave stack over wavelength and angle of incidence](img/angle-map.svg)](examples.md#wavelength-against-angle-of-incidence)
 
-## Scope
+The [angle map](examples.md#wavelength-against-angle-of-incidence) shows how a mirror's reflection band shifts as the beam tilts. Supply the refractive indices at each wavelength. For a material catalogue and coating design tools, see [TFStudio](https://github.com/aai2k/TFStudio).
 
-tmmcore computes coherent stacks. An incoherent substrate, ellipsometric $\Psi$ and $\Delta$, and material data are left to the caller; the [examples](examples.md) build the first two on its calls. For a full design environment, see [TFStudio](https://github.com/aai2k/TFStudio).
+## Accuracy and speed
+
+[Accuracy checks](validation.md) cover closed forms, independent calculations and Essential Macleod designs. [Package comparison](comparison.md) covers supported calculations and timings.
 
 ## Licence
 

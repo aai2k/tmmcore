@@ -2,7 +2,8 @@
  * The stack every call takes, read into the arrays the kernels use.
  *
  * A stack is { incident, substrate, layers }, the layers ordered from the
- * incident medium toward the substrate, each { n, k, d } with d in nm. A
+ * incident medium toward the substrate, each { n, k, d } with d in nm.
+ * Only rta and rtaSpectrum accept a layer's optional boolean incoherent. A
  * medium is a number n or { n, k }. Each n and k is a number, or in a grid call
  * one value per wavelength; k may be left out and is then 0. ñ = n + ik, k ≥ 0
  * for absorbing media. A key the stack, a layer or a medium does not take
@@ -22,6 +23,7 @@
  *   n0List, nsList     incident and substrate ñ per wavelength, [re, im]
  *   layerNK            [layer][λ] ñ, [re, im]
  *   thick              layer thicknesses (nm)
+ *   incoherent         1 for each incoherent layer, 0 otherwise, omitted for a coherent stack
  * and for the phase kernels n0Jets, nsJets and layerJets, the same as Taylor
  * jets, with optional omegas and sinJets per wavelength (see
  * tmmPhaseDispersion). Arrays over the grid come out wavelength-major: the
@@ -29,6 +31,9 @@
  */
 
 import { JET_ORDER, jetConstant } from './jet.js';
+import { checkLayerKeys, stackLayers, numberLayers } from './layers.js';
+
+export { checkLayerKeys };
 
 /** An array or a typed array. */
 export const isList = value => Array.isArray(value) || ArrayBuffer.isView(value);
@@ -53,13 +58,16 @@ const indexName = where => (typeof where === 'number' ? `layer ${where}` : where
 
 const STACK_KEYS = ['incident', 'substrate', 'layers'];
 const LAYER_KEYS = ['n', 'k', 'd'];
+const POWER_LAYER_KEYS = [...LAYER_KEYS, 'incoherent'];
 const MEDIUM_KEYS = ['n', 'k'];
 
 // A key that `what`, a stack, a layer or a medium, does not take throws and
 // names the keys it does.
 function checkKeys(value, keys, where, what) {
     for (const key in value) {
-        if (!keys.includes(key)) throw new TypeError(`${indexName(where)} has '${key}'; ${what} takes ${listed(keys)}`);
+        if (keys.includes(key)) continue;
+        const accepted = keys === POWER_LAYER_KEYS ? `${listed(LAYER_KEYS)}, plus optional incoherent` : listed(keys);
+        throw new TypeError(`${indexName(where)} has '${key}'; ${what} takes ${accepted}`);
     }
 }
 
@@ -73,43 +81,6 @@ function readMedium(value, where) {
     throw new TypeError(`${where} must be a number or { n, k }`);
 }
 
-/**
- * Every call that takes a layer list reads one index key and one thickness key
- * from each layer: { n, d } for tmm() and its derivative and needle calls,
- * { nJet, d } for the phase calls, { indexJet, thicknessNm } for the
- * coefficient jets. A layer without either key throws here. Read as it stands
- * it would give an undefined thickness, which fails the d > 0 test and drops
- * the layer, so the result would be that of the stack without it.
- *
- * A thickness that is present but zero, negative or NaN passes, and keeps its
- * meaning in each call: an absent layer, and in the derivative calls a zero
- * column (zero thickness keeps its derivative there).
- */
-export function checkLayerKeys(layers, indexKey, thicknessKey) {
-    for (let i = 0; i < layers.length; i++) {
-        const layer = layers[i];
-        if (layer == null || layer[indexKey] === undefined || layer[thicknessKey] === undefined) {
-            throw new TypeError(`layer ${i} needs {${indexKey}, ${thicknessKey}}`);
-        }
-    }
-}
-
-// A layer that passes every check below: an object whose keys are n, d and, if
-// given, k, each a number. A number is a valid n or k at one wavelength and
-// over a grid alike.
-function numberLayer(layer) {
-    if (layer === null || typeof layer !== 'object') return false;
-    for (const key in layer) if (key !== 'n' && key !== 'k' && key !== 'd') return false;
-    return typeof layer.n === 'number' && typeof layer.d === 'number'
-        && (layer.k === undefined || typeof layer.k === 'number');
-}
-
-// Every entry of `layers` a numberLayer. A hole in a sparse list is not one.
-function numberLayers(layers) {
-    for (let i = 0; i < layers.length; i++) if (!numberLayer(layers[i])) return false;
-    return true;
-}
-
 // The keys of the stack and of its layers, and the thicknesses, checked in this
 // order: the stack's keys, every layer's n and d, then each layer's other keys
 // and its thickness. True when every layer is a numberLayer, whose index then
@@ -117,16 +88,18 @@ function numberLayers(layers) {
 // one stack at many wavelengths builds, takes a single loop over them; any other
 // stack runs the checks in turn, so what throws, and which error comes first,
 // is the same either way.
-function checkStackKeys(stack) {
-    if (stack === null || typeof stack !== 'object' || !Array.isArray(stack.layers)) {
-        throw new TypeError('stack must be { incident, substrate, layers: [{ n, k, d }] }');
-    }
+function checkStackKeys(stack, allowIncoherent = false) {
+    const layers = stackLayers(stack);
     checkKeys(stack, STACK_KEYS, 'stack', 'a stack');
-    if (numberLayers(stack.layers)) return true;
-    checkLayerKeys(stack.layers, 'n', 'd');
-    stack.layers.forEach((layer, i) => {
-        checkKeys(layer, LAYER_KEYS, i, 'a layer');
+    if (numberLayers(layers)) return true;
+    checkLayerKeys(layers, 'n', 'd', allowIncoherent);
+    const keys = allowIncoherent ? POWER_LAYER_KEYS : LAYER_KEYS;
+    layers.forEach((layer, i) => {
+        checkKeys(layer, keys, i, 'a layer');
         if (typeof layer.d !== 'number') throw new TypeError(`layer ${i} d must be a number (nm)`);
+        if ('incoherent' in layer && typeof layer.incoherent !== 'boolean') {
+            throw new TypeError(`layer ${i} incoherent must be a boolean`);
+        }
     });
     return false;
 }
@@ -178,12 +151,19 @@ export const pairsOver = (index, nLam) => Array.from({ length: nLam },
  * given. nLam is the grid size of a Spectrum call, null at one wavelength. A
  * WebAssembly instance writes it into kernel memory as it is (memory.js).
  */
-export function checkedStack(stack, nLam) {
-    const numbers = checkStackKeys(stack);
+export function checkedStack(stack, nLam, allowIncoherent = false) {
+    const numbers = checkStackKeys(stack, allowIncoherent);
     const s = stackMedia(stack);
     checkIndex(s.incident, nLam, 'incident');
     checkIndex(s.substrate, nLam, 'substrate');
-    if (!numbers) s.layers.forEach((layer, i) => checkIndex(layer, nLam, i));
+    if (numbers) return s;
+    s.layers.forEach((layer, i) => {
+        checkIndex(layer, nLam, i);
+        if (layer.incoherent && layer.d > 0) {
+            s.incoherent ??= new Float64Array(s.layers.length);
+            s.incoherent[i] = 1;
+        }
+    });
     return s;
 }
 
@@ -191,12 +171,13 @@ export function checkedStack(stack, nLam) {
  * A stack at one wavelength, as the one-wavelength kernels take it:
  * { n0, ns, layers: [{ n, d }] } with each ñ as [re, im].
  */
-export function pointStack(stack) {
-    const s = checkedStack(stack, null);
+export function pointStack(stack, allowIncoherent = false) {
+    const s = checkedStack(stack, null, allowIncoherent);
     return {
         n0: pairOf(s.incident),
         ns: pairOf(s.substrate),
         layers: s.layers.map(layer => ({ n: pairOf(layer), d: layer.d })),
+        incoherent: s.incoherent,
     };
 }
 
@@ -205,13 +186,14 @@ export function pointStack(stack) {
  * wavelength for the two media, [layer][λ] for the layers, and the
  * thicknesses.
  */
-export function gridStack(stack, nLam) {
-    const s = checkedStack(stack, nLam);
+export function gridStack(stack, nLam, allowIncoherent = false) {
+    const s = checkedStack(stack, nLam, allowIncoherent);
     return {
         n0List: pairsOver(s.incident, nLam),
         nsList: pairsOver(s.substrate, nLam),
         layerNK: s.layers.map(layer => pairsOver(layer, nLam)),
         thick: s.layers.map(layer => layer.d),
+        incoherent: s.incoherent,
     };
 }
 
@@ -287,7 +269,7 @@ export function gridJetStack(stack, nLam) {
 /** The angle of a grid at wavelength i: one for the whole grid, or one per wavelength. */
 export const thetaAt = (theta_deg, i) => (typeof theta_deg === 'number' ? theta_deg : theta_deg[i]);
 
-const layersAt = ({ layerNK, thick }, i) => Array.from(thick, (d, k) => ({ n: layerNK[k][i], d }));
+export const layersAt = ({ layerNK, thick }, i) => Array.from(thick, (d, k) => ({ n: layerNK[k][i], d }));
 
 /** The arguments every one-wavelength kernel takes first, at wavelength i of a grid. */
 export const pointArgs = (grid, pol, i) =>

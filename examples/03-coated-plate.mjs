@@ -4,21 +4,9 @@
  * The antireflection coating of examples/02-ar-coating.mjs on the front face of
  * a glass plate, with the back face bare. The plate is thick: the trip to the
  * back face and back again is far longer than the coherence length of the
- * measuring beam, so the light from the two faces adds in irradiance, not in
- * amplitude, and the plate is not one more layer of the stack.
- *
- * Instead each face is computed on its own and the beams bouncing between them
- * are summed. With a the coated front face and b the bare back face, + for
- * light going into the plate and - for light coming back out (Macleod,
- * Thin-Film Optical Filters 5th ed., §2.14 "Incoherent Reflection at Two or More
- * Surfaces", Figure 2.12):
- *
- *     R = Ra+ + Ta Rb+ Ta / (1 - Ra- Rb+)
- *
- * Ta is the same in both directions. Ra- is the coating seen from inside the
- * glass: the same layers in reverse order, with the glass as incident medium
- * and air as substrate. This form has no loss in the glass between the faces,
- * so the plate's internal transmittance is 1 here, as it is for a glass of k = 0.
+ * measuring beam. Mark the glass incoherent so the kernel adds the returning
+ * beams in irradiance (Macleod, Thin-Film Optical Filters, 5th ed., §2.14,
+ * pp. 60-63, Eqs. 2.165 and 2.168-2.169).
  *
  * The check is the uncoated plate. Both faces then reflect R0 = ((1 - ns)/(1 + ns))²
  * (Eq. 2.53), and Macleod's lossless form of the sum in §2.14,
@@ -57,27 +45,16 @@ const lambdas = [];
 for (let lam = 400; lam <= 700; lam += 2) lambdas.push(lam);
 
 const air = 1;
-const plate = { n: lambdas.map(glass) };
+const plate = { n: lambdas.map(glass), d: 1e6, incoherent: true };
 const layers = design.map(({ mat, d }) => ({ n: lambdas.map(mat), d }));
 
-// Normal incidence, so the unpolarized default is the same as s or p.
-const front = rtaSpectrum({ incident: air, substrate: plate, layers }, lambdas);
-const frontFromGlass = rtaSpectrum({ incident: plate, substrate: air, layers: [...layers].reverse() }, lambdas);
-const back = rtaSpectrum({ incident: plate, substrate: air, layers: [] }, lambdas);
-const bareFront = rtaSpectrum({ incident: air, substrate: plate, layers: [] }, lambdas);
+// The front surface alone ends in glass. For the whole plate the light exits into air.
+const coating = rtaSpectrum({ incident: air, substrate: { n: plate.n }, layers }, lambdas).R;
+const wholePlate = films => rtaSpectrum({ incident: air, substrate: air, layers: [...films, plate] }, lambdas).R;
+const coated = wholePlate(layers);
+const uncoated = wholePlate([]);
 
-// The sum over the beams reflected back and forth inside the plate, Macleod §2.14.
-const plateR = (RaIn, Ta, RaOut, Rb) => RaIn + (Ta * Rb * Ta) / (1 - RaOut * Rb);
-
-const coating = Array.from(front.R);
-const coated = lambdas.map((_, i) => plateR(front.R[i], front.T[i], frontFromGlass.R[i], back.R[i]));
-const uncoated = lambdas.map((_, i) => plateR(bareFront.R[i], bareFront.T[i], back.R[i], back.R[i]));
-
-// Without loss in the layers the coating reflects the same from either side.
-const sides = Math.max(...lambdas.map((_, i) => Math.abs(frontFromGlass.R[i] - front.R[i])));
-
-console.log('coating of example 02 on the front of a thick plate, back face bare, normal incidence');
-console.log(`coating from the glass side against the air side: largest |Ra- - Ra+| = ${sides.toExponential(1)}\n`);
+console.log('coating of example 02 on the front of a thick plate, back face bare, normal incidence\n');
 
 const at = lam => lambdas.indexOf(lam);
 const col = (s, width) => String(s).padStart(width);
@@ -99,7 +76,7 @@ for (const lam of [400, 550, 700]) {
         col(Math.abs(sum - exact).toExponential(1), 12));
 }
 
-const percent = values => values.map(R => R * 100);
+const percent = values => Array.from(values, R => R * 100);
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, 'coated-plate.svg'), linePlot({
     title: 'Coated plate with a bare back face, normal incidence',

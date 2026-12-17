@@ -4,7 +4,7 @@
  *
  *  1. Grazing incidence. R and T of a bare interface against Fresnel's
  *     equations with an exact cosine, up to and at 90°; a layer of the incident
- *     index changes nothing there; tmm() and the phase kernel agree.
+ *     index changes nothing there. The rta and phase calls agree.
  *  2. The exact critical angle, inside a layer and at the substrate. The layer
  *     matrix is 0/0 as written and finite in the limit, and R and T match that
  *     limit in closed form and the neighbouring angles on both sides.
@@ -20,12 +20,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { tmm } from '../src/js/rta.js';
-import { tmmThicknessJacobian, tmmThicknessHessian, tmmNeedleScan } from '../src/js/derivatives.js';
-import { snellCosTheta } from '../src/js/primitives.js';
-import { tmmPhaseDispersion, tmmPhaseThicknessJacobian } from '../src/js/phase.js';
-import { jetConstant } from '../src/js/jet.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import {
+    rta, jacobian, hessian, needleScan, phase, phaseJacobian, snellCosTheta, instantiateTmmWasm,
+} from '../src/js/index.js';
+import { mediumOf, stackOf } from './pair_stack.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -42,7 +40,6 @@ const grid = (...lists) => lists.reduce(
 
 const AIR = [1, 0], GLASS = [1.52, 0];
 const POLS = ['s', 'p'];
-const asJets = layers => layers.map(({ n, d }) => ({ nJet: jetConstant(n[0], n[1]), d }));
 
 // ── 1. Grazing incidence ─────────────────────────────────────────────────────
 // Fresnel for a bare interface with real indices: T = 4 η0 ηs / (η0 + ηs)²,
@@ -61,19 +58,21 @@ function fresnelT(thetaDeg, pol, n0, ns) {
 
 const GRAZING = [89.9, 89.99999, 89.9999999, 90];
 const AIR_LAYER = [{ n: AIR, d: 50 }];
+const AIR_STACK = stackOf(AIR, GLASS, AIR_LAYER);
 for (const [theta, pol] of grid(GRAZING, POLS)) {
     const at = `${theta}° ${pol}`;
-    const bare = tmm(550, theta, pol, AIR, GLASS, []);
+    const options = { angle: theta, pol };
+    const bare = rta(stackOf(AIR, GLASS, []), 550, options);
     const exact = fresnelT(theta, pol, 1, 1.52);
     relNear(bare.T, exact, 1e-12, `${at}: T of a bare interface`);
     near(bare.R, 1 - exact, 1e-15, `${at}: R of a bare interface`);
     // An air layer under air is a phase delay and nothing else.
-    const withAir = tmm(550, theta, pol, AIR, GLASS, AIR_LAYER);
+    const withAir = rta(AIR_STACK, 550, options);
     relNear(withAir.T, bare.T, 1e-12, `${at}: T with a layer of the incident index`);
     near(withAir.R, bare.R, 1e-15, `${at}: R with a layer of the incident index`);
     // The phase kernel carries the same geometry.
-    const phase = tmmPhaseDispersion(550, theta, pol, jetConstant(1), jetConstant(1.52), asJets(AIR_LAYER));
-    near(phase.r.magnitudeSquared, withAir.R, 1e-15, `${at}: |r|² of the phase kernel`);
+    const { r } = phase(AIR_STACK, 550, options);
+    near(r.magnitudeSquared, withAir.R, 1e-15, `${at}: |r|² of the phase kernel`);
 }
 
 // ── 2. The exact critical angle ──────────────────────────────────────────────
@@ -104,6 +103,7 @@ assert.ok(cosInRare(above)[1] > 0, 'just above it the wave is evanescent');
 // lossless.
 const LAMBDA = 550, GAP = 120;
 const gapLayer = [{ n: RARE, d: GAP }];
+const gapStack = stackOf(DENSE, DENSE, gapLayer);
 const LIMIT_TERMS = {
     s: (x, c0) => [x * 2 * c0, 2],
     p: (x, c0) => [x, 2 * (2 / c0)],
@@ -112,14 +112,14 @@ for (const pol of POLS) {
     const [u, v] = LIMIT_TERMS[pol](2 * Math.PI / LAMBDA * GAP, Math.cos(critical * Math.PI / 180));
     const R = u * u / (v * v + u * u);
     const at = `critical angle in a ${GAP} nm layer, ${pol}`;
-    const k = tmm(LAMBDA, critical, pol, DENSE, DENSE, gapLayer);
+    const k = rta(gapStack, LAMBDA, { angle: critical, pol });
     near(k.R, R, 1e-15, `${at}: R against the limit in closed form`);
     near(k.T, 1 - R, 1e-15, `${at}: T against the limit in closed form`);
 }
 for (const [pol, theta] of grid(POLS, [below, above])) {
     const at = `critical angle in a ${GAP} nm layer, ${pol}, one ulp away at ${theta}`;
-    const k = tmm(LAMBDA, critical, pol, DENSE, DENSE, gapLayer);
-    const side = tmm(LAMBDA, theta, pol, DENSE, DENSE, gapLayer);
+    const k = rta(gapStack, LAMBDA, { angle: critical, pol });
+    const side = rta(gapStack, LAMBDA, { angle: theta, pol });
     near(side.R, k.R, 1e-12, `${at}: R`);
     near(side.T, k.T, 1e-12, `${at}: T`);
 }
@@ -128,7 +128,7 @@ for (const [pol, theta] of grid(POLS, [below, above])) {
 // top or without, and transmits nothing.
 for (const [pol, layers] of grid(POLS, [[], [{ n: [1.5, 0], d: 90 }]])) {
     const at = `critical angle at the substrate, ${layers.length} layers, ${pol}`;
-    const k = tmm(LAMBDA, critical, pol, DENSE, RARE, layers);
+    const k = rta(stackOf(DENSE, RARE, layers), LAMBDA, { angle: critical, pol });
     near(k.R, 1, 1e-15, `${at}: R`);
     assert.equal(k.T, 0, `${at}: T`);
     near(k.A, 0, 1e-15, `${at}: A`);
@@ -137,15 +137,16 @@ for (const [pol, layers] of grid(POLS, [[], [{ n: [1.5, 0], d: 90 }]])) {
 // The derivative kernels are finite there too. Their agreement with finite
 // differences is in tests/derivatives_fd.mjs.
 const CRITICAL_STACK = [{ n: [1.5, 0], d: 90 }, ...gapLayer, { n: [1.5, 0], d: 70 }];
+const CANDIDATES = [mediumOf(RARE), 1.5];
 for (const pol of POLS) {
-    const args = [LAMBDA, critical, pol, DENSE, DENSE, CRITICAL_STACK];
-    const jac = tmmThicknessJacobian(...args);
-    const hess = tmmThicknessHessian(...args);
-    const scan = tmmNeedleScan(...args, [RARE, [1.5, 0]], [0.5]);
+    const stack = stackOf(DENSE, DENSE, CRITICAL_STACK);
+    const options = { angle: critical, pol };
+    const jac = jacobian(stack, LAMBDA, options);
+    const hess = hessian(stack, LAMBDA, options);
+    const scan = needleScan(stack, LAMBDA, { ...options, candidates: CANDIDATES, fractions: [0.5] });
     const needles = [...scan.gaps.flat(), ...scan.intra.flat().flatMap(({ perCand }) => perCand)];
-    const values = [...jac.dRdd, ...jac.dTdd, ...hess.d2Rdd.flat(), ...hess.d2Tdd.flat(),
-        ...needles.flatMap(g => [g.dR, g.dT])];
-    assert.ok(values.every(Number.isFinite), `critical angle, ${pol}: every derivative is finite`);
+    const rows = [jac.dRdd, jac.dTdd, ...hess.d2Rdd, ...hess.d2Tdd, ...needles.map(g => [g.dR, g.dT])];
+    assert.ok(rows.every(row => row.every(Number.isFinite)), `critical angle, ${pol}: every derivative is finite`);
 }
 
 // ── 3. Invalid thickness ─────────────────────────────────────────────────────
@@ -155,20 +156,20 @@ const VALID = [{ n: H, d: 110 }, { n: H, d: 88 }];
 const withThickness = d => [VALID[0], { n: L, d }, VALID[1]];
 for (const [bad, theta, pol] of grid([NaN, -25], [0, 40], POLS)) {
     const at = `thickness ${bad}, ${theta}° ${pol}`;
-    const layers = withThickness(bad);
-    const plain = tmm(550, theta, pol, AIR, GLASS, VALID);
-    assert.deepEqual(tmm(550, theta, pol, AIR, GLASS, layers), plain, `${at}: R, T, A as without the layer`);
+    const stack = stackOf(AIR, GLASS, withThickness(bad));
+    const options = { angle: theta, pol };
+    const plain = rta(stackOf(AIR, GLASS, VALID), 550, options);
+    assert.deepEqual(rta(stack, 550, options), plain, `${at}: R, T, A as without the layer`);
 
-    const jac = tmmThicknessJacobian(550, theta, pol, AIR, GLASS, layers);
-    const phase = tmmPhaseThicknessJacobian(550, theta, pol, jetConstant(1), jetConstant(1.52),
-        asJets(layers)).r;
+    const jac = jacobian(stack, 550, options);
+    const { r } = phaseJacobian(stack, 550, options);
     near(jac.R, plain.R, 1e-15, `${at}: R of the Jacobian`);
-    const atLayer = [jac.dRdd[1], jac.dTdd[1], jac.dAdd[1], phase.dLogMagnitudeSquared[1]];
+    const atLayer = [jac.dRdd[1], jac.dTdd[1], jac.dAdd[1], r.dLogMagnitudeSquared[1]];
     assert.ok(atLayer.every(value => value === 0), `${at}: derivatives at the layer ${atLayer}`);
     // dR/dd = R d(ln|r|²)/dd: the two Jacobians agree layer by layer.
-    relNear(jac.dRdd[0], jac.R * phase.dLogMagnitudeSquared[0], 1e-9, `${at}: dR/dd[0], both Jacobians`);
-    relNear(jac.dRdd[2], jac.R * phase.dLogMagnitudeSquared[2], 1e-9, `${at}: dR/dd[2], both Jacobians`);
-    const scan = tmmNeedleScan(550, theta, pol, AIR, GLASS, layers, [H, L], [0.5]);
+    relNear(jac.dRdd[0], jac.R * r.dLogMagnitudeSquared[0], 1e-9, `${at}: dR/dd[0], both Jacobians`);
+    relNear(jac.dRdd[2], jac.R * r.dLogMagnitudeSquared[2], 1e-9, `${at}: dR/dd[2], both Jacobians`);
+    const scan = needleScan(stack, 550, { ...options, candidates: [H, L].map(mediumOf), fractions: [0.5] });
     assert.ok(scan.gaps.flat().every(g => Number.isFinite(g.dR)), `${at}: needle gaps are finite`);
 }
 
@@ -179,9 +180,8 @@ for (const [bad, theta, pol] of grid([NaN, -25], [0, 40], POLS)) {
 // oblique incidence.
 
 {
-    const layers = asJets([{ n: H, d: 110 }, { n: [0.15, 3.2], d: 20 }, { n: L, d: 95 }]);
-    const [s, p] = POLS.map(pol =>
-        tmmPhaseDispersion(550, 0, pol, jetConstant(1), jetConstant(1.52), layers).r);
+    const stack = stackOf(AIR, GLASS, [{ n: H, d: 110 }, { n: [0.15, 3.2], d: 20 }, { n: L, d: 95 }]);
+    const [s, p] = POLS.map(pol => phase(stack, 550, { angle: 0, pol }).r);
     assert.equal(p.phaseRad, s.phaseRad, 'phase of r_p equals phase of r_s at normal incidence');
     assert.equal(p.magnitudeSquared, s.magnitudeSquared, '|r_p| equals |r_s| at normal incidence');
 }
@@ -195,18 +195,17 @@ const CASES = [
     ['NaN layer', 40, AIR, GLASS, withThickness(NaN)],
     ['negative layer', 40, AIR, GLASS, withThickness(-25)],
 ];
-const CANDIDATES = [RARE, [1.5, 0]];
 
 // [label, JavaScript value, WebAssembly value] for every output of one case.
 function portPairs(kernel, [name, theta, n0, ns, layers], pol) {
-    const code = POLS.indexOf(pol);
     const at = `${name} ${pol}`;
-    const js = [LAMBDA, theta, pol, n0, ns, layers];
-    const wa = [LAMBDA, theta, code, n0, ns, layers];
-    const a = tmm(...js), b = kernel.tmmOne(...wa);
-    const ja = tmmThicknessJacobian(...js), jb = kernel.tmmJacobian(...wa);
-    const ha = tmmThicknessHessian(...js), hb = kernel.tmmHessian(...wa);
-    const na = tmmNeedleScan(...js, CANDIDATES, [0.5]), nb = kernel.tmmNeedleScan(...wa, CANDIDATES, [0.5]);
+    const stack = stackOf(n0, ns, layers);
+    const options = { angle: theta, pol };
+    const needles = { ...options, candidates: CANDIDATES, fractions: [0.5] };
+    const a = rta(stack, LAMBDA, options), b = kernel.rta(stack, LAMBDA, options);
+    const ja = jacobian(stack, LAMBDA, options), jb = kernel.jacobian(stack, LAMBDA, options);
+    const ha = hessian(stack, LAMBDA, options), hb = kernel.hessian(stack, LAMBDA, options);
+    const na = needleScan(stack, LAMBDA, needles), nb = kernel.needleScan(stack, LAMBDA, needles);
     const N = layers.length;
     const needle = (scan, pos, c, q) => scan.gaps[pos][c][q];
     const inside = (scan, k, c, q) => scan.intra[k][0].perCand[c][q];
@@ -224,9 +223,9 @@ function portPairs(kernel, [name, theta, n0, ns, layers], pol) {
 }
 
 function phasePairs(kernel, theta, pol) {
-    const args = [LAMBDA, theta, pol, jetConstant(1), jetConstant(1.52), asJets(AIR_LAYER)];
-    const a = tmmPhaseDispersion(...args).r;
-    const b = kernel.tmmPhaseOne(...args.slice(0, 2), POLS.indexOf(pol), ...args.slice(3)).r;
+    const options = { angle: theta, pol };
+    const a = phase(AIR_STACK, LAMBDA, options).r;
+    const b = kernel.phase(AIR_STACK, LAMBDA, options).r;
     return ['magnitudeSquared', 'phaseRad'].map(q => [`phase ${theta}° ${pol} ${q}`, a[q], b[q]]);
 }
 

@@ -35,13 +35,15 @@ fn main() -> Result<(), TmmError> {
 }
 ```
 
-The [Rust guide](https://aai2k.github.io/tmmcore/rust/) shows the same stack over a wavelength grid. From the crate directory, run `cargo run --example quarter_wave`.
+The [Rust examples](https://aai2k.github.io/tmmcore/rust-examples/) include a wavelength grid and a glass plate coated on both faces. Run `cargo run --example coated_plate` from the crate directory.
 
 ## Calls
 
 | Call | Returns |
 |---|---|
 | `rta`, `rta_spectrum` | R, T and A, for one wavelength or a grid |
+| `rta_spectrum_polarized` | R, T and A over a coherent band in just one polarization, `Polarization::S` or `Polarization::P` |
+| `rta_mixed`, `rta_spectrum_mixed` | R, T and A with a `bool` per layer, `true` for incoherent propagation |
 | `jacobian`, `jacobian_spectrum` | Powers and their derivatives in each layer's thickness |
 | `hessian`, `hessian_spectrum` | The Jacobian and second thickness derivatives |
 | `needle_scan`, `needle_scan_spectrum` | Power derivatives for the insertion of a thin candidate layer |
@@ -49,8 +51,10 @@ The [Rust guide](https://aai2k.github.io/tmmcore/rust/) shows the same stack ove
 | `phase_jacobian`, `phase_jacobian_spectrum` | Phase quantities and their thickness derivatives |
 | `monitor_curve`, `deposition_spectra`, `growing_stack` | Coated-surface powers during deposition |
 | `coefficients`, `coefficient_jets` | Complex amplitudes or their Taylor jets |
+| `coefficient_thickness_jets` | Complex r and t jets and one derivative jet per layer for each amplitude |
+| `coefficient_phase_dispersion` (also `coefficient_phase`), `coefficient_phase_thickness_derivatives` | Phase, GD, GDD, TOD and thickness derivatives from one coefficient's jets |
 | `field_profile`, `interface_admittances` | Electric field through the stack and the admittance at its interfaces |
 
-Wavelengths and thicknesses are in nm. Angles are in degrees from the normal. Layers run from the incident medium to the substrate. Refractive indices are `n + ik`, with positive `k` for absorption. Power calls default to the mean of s and p at normal incidence. Phase calls require s or p at oblique incidence. The reported phase is in radians, with GD, GDD and TOD in fs, fs² and fs³.
+Wavelengths and thicknesses are in nm. Angles are in degrees from the normal. Layers run from the incident medium to the substrate. Refractive indices are `n + ik`, with positive `k` for absorption. `RtaOptions` defaults to the mean of s and p at normal incidence. Phase calls require s or p at oblique incidence. The reported phase is in radians, with GD, GDD and TOD in fs, fs² and fs³.
 
 [MIT licence](https://github.com/aai2k/tmmcore/blob/main/LICENSE) © Andrey Achapovsky

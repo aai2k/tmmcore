@@ -1,11 +1,12 @@
 /*
- * phase.c : phase, group delay, GDD and TOD of r and t, and their thickness
+ * phase.c : coefficient jets, phase, group delay, GDD and TOD of r and t, and their thickness
  * derivatives, at one wavelength and over a grid, from the characteristic
  * matrix carried in Taylor jets of angular frequency. Conventions are in
  * tmm_internal.h.
  */
 
 #include "tmm_internal.h"
+#include <stdint.h>
 
 /* ── Jet-valued 2×2 matrices ─────────────────────────────────────────────── */
 
@@ -159,7 +160,8 @@ static void jlayer_matrix_dd(jet index, double thickness, jet wavelength, jet co
 
 typedef struct { jet reflection, transmission, denominator; } jcoef;
 
-/* `transmissionScale` restores the factor a rescaled matrix gave up: it
+/* Macleod, 5th ed., p. 45, Eqs. 2.123-2.125.
+ * `transmissionScale` restores the factor a rescaled matrix gave up: it
  * cancels from r but not from t. */
 static jcoef jcoef_from_matrix(jmat2 M, jet incidentEta, jet substrateEta, double transmissionScale) {
     jet boundaryB = jadd(M.a, jmul(M.b, substrateEta));
@@ -195,16 +197,45 @@ static void jcoef_thickness(jmat2 dMat, jcoef base, jet incidentEta, jet substra
  * GD comes out in the reciprocal of the caller's ω unit, GDD in its square and
  * TOD in its cube. */
 
-static void jphase(jet coefficient, double *out5) {
-    cx d[4];
-    jderivs(coefficient, d);
-    cx value = d[0];
-    double magnitudeSquared = value.re * value.re + value.im * value.im;
-    if (magnitudeSquared == 0.0 || !isfinite(magnitudeSquared)) {
-        for (int i = 0; i < 5; i++) out5[i] = NAN;
+/* Logarithmic derivatives are unchanged by a common real divisor. Keep the
+ * squared denominator in range, even for an arbitrary caller-supplied jet. */
+static double jphase_divisor(cx value) {
+    if (!isfinite(value.re) || !isfinite(value.im)) return 0.0;
+    double m = fmax(fabs(value.re), fabs(value.im));
+    return m < 1e-100 || m > 1e100 ? m : 1.0;
+}
+
+static jet jcondition(jet a, double divisor) {
+    /* A subnormal divisor can have an infinite reciprocal. */
+    for (int i = 0; i < JET_N; i++) {
+        a.c[i].re /= divisor;
+        a.c[i].im /= divisor;
+    }
+    return a;
+}
+
+static double jphase_intensity(cx value, double logScale) {
+    if (!(logScale > 0.0)) return cabs2(value);
+    double m = fmax(fabs(value.re), fabs(value.im));
+    if (m > 1e100 || logScale > 350.0) {
+        /* Either square could leave double range before the factors cancel. */
+        double amplitude = hypot(value.re / m, value.im / m) * exp(log(m) - logScale);
+        return amplitude * amplitude;
+    }
+    return cabs2(value) * exp(-2.0 * logScale);
+}
+
+static void jphase(jet coefficient, double logScale, double *out5) {
+    cx value = coefficient.c[0];
+    double divisor = jphase_divisor(value);
+    if (divisor == 0.0) {
+        fill_nan(out5, 5);
         return;
     }
-    cx inverse = cdiv(cmk(1.0, 0.0), value);
+    cx d[4];
+    if (divisor != 1.0) coefficient = jcondition(coefficient, divisor);
+    jderivs(coefficient, d);
+    cx inverse = cdiv(cmk(1.0, 0.0), d[0]);
     cx firstRatio  = cmul(d[1], inverse);
     cx secondRatio = cmul(d[2], inverse);
     cx thirdRatio  = cmul(d[3], inverse);
@@ -219,13 +250,68 @@ static void jphase(jet coefficient, double *out5) {
     out5[1] = firstRatio.im;
     out5[2] = secondRatio.im - squareFirst.im;
     out5[3] = thirdRatio.im - 3.0 * firstTimesSecond.im + 2.0 * cubeFirst.im;
-    out5[4] = magnitudeSquared;
+    /* A real scale changes only the squared magnitude. */
+    out5[4] = jphase_intensity(value, logScale);
+}
+
+/* d(ln c)/dd gives the phase derivative through its imaginary part
+ * (negated for Macleod's sign) and d(ln |c|²)/dd through twice its real part. */
+static void jphase_thickness(jet coefficient, jet derivative, size_t stride, double *out) {
+    double divisor = jphase_divisor(coefficient.c[0]);
+    if (divisor == 0.0) {
+        for (size_t i = 0; i < 5; i++) out[i * stride] = NAN;
+        return;
+    }
+    if (divisor != 1.0) {
+        coefficient = jcondition(coefficient, divisor);
+        derivative = jcondition(derivative, divisor);
+    }
+    cx dd[JET_N];
+    jderivs(jdiv(derivative, coefficient), dd);
+    out[0] = -dd[0].im * 180.0 / PI;
+    out[stride] = dd[1].im;
+    out[2 * stride] = dd[2].im;
+    out[3 * stride] = dd[3].im;
+    out[4 * stride] = 2.0 * dd[0].re;
+}
+
+TMM_EXPORT("tmm_coefficient_phase_dispersion")
+void tmm_coefficient_phase_dispersion(const double *coefficientJet, double logScale, double *out5) {
+    jphase(jread(coefficientJet), logScale, out5);
+}
+
+TMM_EXPORT("tmm_coefficient_phase_thickness_derivatives")
+void tmm_coefficient_phase_thickness_derivatives(const double *coefficientJet,
+                                                 const double *thicknessJets, int N, double *out5N) {
+    if (N <= 0 || (size_t)N > SIZE_MAX / sizeof(jet)) return;
+    jet coefficient = jread(coefficientJet);
+    for (size_t k = 0; k < (size_t)N; k++) {
+        jphase_thickness(coefficient, jread(thicknessJets + 8 * k), (size_t)N, out5N + k);
+    }
+}
+
+/* The phase and coefficient calls use the same optical calculation.
+ * Only the output layout differs. */
+typedef struct { double *out, *deriv; int jets; } jresult;
+
+static void jwrite_result(jresult result, jcoef coefficients, double transmissionLogScale,
+                          jet incidentEta, jet substrateEta) {
+    if (result.jets) {
+        jwrite(result.out, coefficients.reflection);
+        jwrite(result.out + 8, coefficients.transmission);
+        result.out[16] = transmissionLogScale;
+        jwrite(result.out + 17, incidentEta);
+        jwrite(result.out + 25, substrateEta);
+    } else {
+        jphase(coefficients.reflection, 0.0, result.out);
+        jphase(coefficients.transmission, transmissionLogScale, result.out + 5);
+    }
 }
 
 /* ── Phase core: one wavelength, both coefficients ───────────────────────────
  * `sinJet` is the incident-side sine as a jet, for a stack embedded in a
  * dispersive medium at a fixed external angle; NULL uses the constant
- * sin(theta_deg). out10 = [r: phaseRad, GD, GDD, TOD, |r|²][t: same]. */
+ * sin(theta_deg). */
 
 /* The incident sine as a jet and, at a fixed angle of incidence, the constant
  * cosθ0; `cosine` is NULL when the caller gave the sine as a jet. Mirrors
@@ -245,7 +331,7 @@ static inline void jincidence(double theta_deg, const jet *sinJet, jangle *a) {
 
 static void jphase_core(double lambda, double omega, double theta_deg, int pol,
                         jet n0, jet ns, const jet *layerN, const double *thick, int N,
-                        const jet *sinJet, double *out10) {
+                        const jet *sinJet, jresult result) {
     jet wavelength = jwavelength(lambda, omega);
     jangle angle;
     jincidence(theta_deg, sinJet, &angle);
@@ -263,33 +349,11 @@ static void jphase_core(double lambda, double omega, double theta_deg, int pol,
         logScale += jrescale(&M, MATRIX_RESCALE_THRESHOLD);
         transmissionLogScale += excess;
     }
-    jcoef coefficients = jcoef_from_matrix(M, incidentEta, substrateEta, exp(-logScale));
-    jphase(coefficients.reflection, &out10[0]);
-    jphase(coefficients.transmission, &out10[5]);
-    /* The phase of t is the held one's; |t|² takes what the held layers leave
-     * out, as the logScale of coefficientPhaseDispersion in phase.js. */
-    if (transmissionLogScale > 0.0) out10[9] *= exp(-2.0 * transmissionLogScale);
-}
-
-/* ── Exported: phase dispersion at one wavelength ─────────────────────────────
- * Mirrors the phase call in phase.js. Index jets are 8 doubles each, [re,im]
- * per order. `omega` is the angular frequency at `lambda` and sets the time
- * unit of the result; `sinJet`, the incident sine as a jet, may be NULL. */
-
-TMM_EXPORT("tmm_phase")
-void tmm_phase(double lambda, double theta_deg, int pol,
-               const double *n0jet, const double *nsjet,
-               const double *layerJets, const double *thick, int N,
-               double omega, const double *sinJet, double *out) {
-    jet *layerN = (jet *)malloc(sizeof(jet) * (N > 0 ? N : 1));
-    if (!layerN) { fill_nan(out, 10); return; }
-    for (int k = 0; k < N; k++) layerN[k] = jread(&layerJets[8 * k]);
-    jet sine;
-    if (sinJet) sine = jread(sinJet);
-    jphase_core(lambda, omega, theta_deg, pol,
-                jread(n0jet), jread(nsjet), layerN, thick, N,
-                sinJet ? &sine : NULL, out);
-    free(layerN);
+    /* The matrix was divided by exp(logScale). Keep that factor outside t
+     * so that a deep product cannot round a nonzero transmission to zero. */
+    transmissionLogScale += logScale;
+    jcoef coefficients = jcoef_from_matrix(M, incidentEta, substrateEta, 1.0);
+    jwrite_result(result, coefficients, transmissionLogScale, incidentEta, substrateEta);
 }
 
 /* ── Exported: batched phase dispersion over a wavelength grid ────────────────
@@ -324,10 +388,10 @@ void tmm_phase_spectrum(const double *lambdas, int nLam,
         }
         jet sine;
         if (sinJets) sine = jread(&sinJets[8 * (long)li]);
+        jresult result = { &out[10 * (long)li], NULL, 0 };
         jphase_core(lambdas[li], omegas[li], theta_at(theta_deg, nTheta, li), pol,
                     jread(&n0jets[8 * (long)li]), jread(&nsjets[8 * (long)li]),
-                    layerN, thick, N,
-                    sinJets ? &sine : NULL, &out[10 * (long)li]);
+                    layerN, thick, N, sinJets ? &sine : NULL, result);
     }
     free(layerN);
 }
@@ -369,14 +433,15 @@ static void jphase_jacobian_free(jphase_jacobian_scratch s) {
 
 /* Returns 1, or 0 with nothing left allocated. */
 static int jphase_jacobian_alloc(int N, jphase_jacobian_scratch *out) {
-    int M = (N > 0 ? N : 1);
+    if (N < 0 || (size_t)N >= SIZE_MAX / sizeof(jmat2)) return 0;
+    size_t M = (N > 0 ? (size_t)N : 1), boundaries = (size_t)N + 1;
     jphase_jacobian_scratch s;
     s.layerM    = (jmat2 *)malloc(sizeof(jmat2) * M);
     s.layerDM   = (jmat2 *)malloc(sizeof(jmat2) * M);
-    s.prefix    = (jmat2 *)malloc(sizeof(jmat2) * (N + 1));
-    s.suffix    = (jmat2 *)malloc(sizeof(jmat2) * (N + 1));
-    s.prefixExp = (int *)  malloc(sizeof(int) * (N + 1));
-    s.suffixExp = (int *)  malloc(sizeof(int) * (N + 1));
+    s.prefix    = (jmat2 *)malloc(sizeof(jmat2) * boundaries);
+    s.suffix    = (jmat2 *)malloc(sizeof(jmat2) * boundaries);
+    s.prefixExp = (int *)  malloc(sizeof(int) * boundaries);
+    s.suffixExp = (int *)  malloc(sizeof(int) * boundaries);
     void *const blocks[] = { s.layerM, s.layerDM, s.prefix, s.suffix, s.prefixExp, s.suffixExp };
     if (!all_allocated(blocks, (int)(sizeof blocks / sizeof blocks[0]))) {
         jphase_jacobian_free(s);
@@ -390,7 +455,7 @@ static int jphase_jacobian_alloc(int N, jphase_jacobian_scratch *out) {
  * of `out` and `deriv`. */
 static void jphase_jacobian_core(double lambda, double omega, double theta_deg, int pol,
                                  jet n0, jet ns, const jet *layerN, const double *thick, int N,
-                                 const jet *sinePtr, double *out, double *deriv,
+                                 const jet *sinePtr, jresult result,
                                  jphase_jacobian_scratch s) {
     jmat2 *layerM = s.layerM, *layerDM = s.layerDM, *prefix = s.prefix, *suffix = s.suffix;
     int *prefixExp = s.prefixExp, *suffixExp = s.suffixExp;
@@ -431,11 +496,14 @@ static void jphase_jacobian_core(double lambda, double omega, double theta_deg, 
     }
 
     int totalExp = prefixExp[N];
+    /* Keep ordinary binary rescaling exact. Beyond the point evaluator's
+     * matrix threshold retain the common scale of t and its derivatives. */
+    double matrixLogScale = totalExp * log(2.0);
+    int carry = matrixLogScale > log(MATRIX_RESCALE_THRESHOLD);
+    if (carry) transmissionLogScale += matrixLogScale;
     jcoef coefficients = jcoef_from_matrix(prefix[N], incidentEta, substrateEta,
-                                           ldexp(1.0, -totalExp));
-    jphase(coefficients.reflection, &out[0]);
-    jphase(coefficients.transmission, &out[5]);
-    if (transmissionLogScale > 0.0) out[9] *= exp(-2.0 * transmissionLogScale);
+                                           carry ? 1.0 : ldexp(1.0, -totalExp));
+    jwrite_result(result, coefficients, transmissionLogScale, incidentEta, substrateEta);
 
     for (int k = 0; k < N; k++) {
         jmat2 matrixDerivative = jmatmul(jmatmul(prefix[k], layerDM[k]), suffix[k + 1]);
@@ -443,21 +511,79 @@ static void jphase_jacobian_core(double lambda, double omega, double theta_deg, 
         jet dReflection, dTransmission;
         jcoef_thickness(matrixDerivative, coefficients, incidentEta, substrateEta,
                         &dReflection, &dTransmission);
-        const jet sides[2] = { dReflection, dTransmission };
-        const jet base[2] = { coefficients.reflection, coefficients.transmission };
-        for (int s2 = 0; s2 < 2; s2++) {
-            cx dd[4];
-            /* d(ln coefficient)/dd: the imaginary part is the phase derivative
-             * (negated for Macleod's sign), the real part is d(ln |c|)/dd, so
-             * twice it is the relative derivative of |c|². */
-            jderivs(jdiv(sides[s2], base[s2]), dd);
-            deriv[((long)s2 * 5 + 0) * N + k] = -dd[0].im * 180.0 / PI;
-            deriv[((long)s2 * 5 + 1) * N + k] = dd[1].im;
-            deriv[((long)s2 * 5 + 2) * N + k] = dd[2].im;
-            deriv[((long)s2 * 5 + 3) * N + k] = dd[3].im;
-            deriv[((long)s2 * 5 + 4) * N + k] = 2.0 * dd[0].re;
+        if (result.jets) {
+            jwrite(result.deriv + 8 * (size_t)k, dReflection);
+            jwrite(result.deriv + 8 * ((size_t)N + k), dTransmission);
+        } else {
+            jphase_thickness(coefficients.reflection, dReflection, N, result.deriv + k);
+            jphase_thickness(coefficients.transmission, dTransmission, N, result.deriv + 5 * (size_t)N + k);
         }
     }
+}
+
+/* Index jets are 8 doubles each. The incident sine, when present, replaces
+ * the angle. Omega is the angular frequency at lambda and sets the time unit. */
+typedef struct {
+    double lambda, theta_deg;
+    int pol;
+    const double *n0, *ns, *layers, *thick;
+    int N;
+    double omega;
+    const double *sine;
+} jpoint;
+
+static size_t jresult_stride(jresult result) {
+    if (!result.deriv) return 8; /* Only the input index jet scales with N. */
+    return result.jets ? 16 : 10;
+}
+
+static void jresult_nan(jresult result, int N) {
+    fill_nan(result.out, result.jets ? 33 : 10);
+    if (!result.deriv) return;
+    size_t stride = jresult_stride(result);
+    for (int k = 0; k < N; k++) fill_nan(result.deriv + stride * k, (long)stride);
+}
+
+static void jphase_point(jpoint p, jresult result) {
+    int N = p.N;
+    size_t bytes = jresult_stride(result) * sizeof(double);
+    if (N < 0 || (size_t)N > SIZE_MAX / bytes) {
+        jresult_nan(result, 0);
+        return;
+    }
+    jet *layerN = (jet *)malloc(sizeof(jet) * (N > 0 ? (size_t)N : 1));
+    jphase_jacobian_scratch scratch;
+    if (!layerN || (result.deriv && !jphase_jacobian_alloc(N, &scratch))) {
+        free(layerN);
+        jresult_nan(result, N);
+        return;
+    }
+    for (int k = 0; k < N; k++) layerN[k] = jread(p.layers + 8 * (size_t)k);
+    jet sine;
+    const jet *sinJet = NULL;
+    if (p.sine) {
+        sine = jread(p.sine);
+        sinJet = &sine;
+    }
+    if (result.deriv) {
+        jphase_jacobian_core(p.lambda, p.omega, p.theta_deg, p.pol, jread(p.n0), jread(p.ns),
+                             layerN, p.thick, N, sinJet, result, scratch);
+        jphase_jacobian_free(scratch);
+    } else {
+        jphase_core(p.lambda, p.omega, p.theta_deg, p.pol, jread(p.n0), jread(p.ns),
+                    layerN, p.thick, N, sinJet, result);
+    }
+    free(layerN);
+}
+
+TMM_EXPORT("tmm_phase")
+void tmm_phase(double lambda, double theta_deg, int pol,
+               const double *n0jet, const double *nsjet,
+               const double *layerJets, const double *thick, int N,
+               double omega, const double *sinJet, double *out) {
+    jpoint p = { lambda, theta_deg, pol, n0jet, nsjet, layerJets, thick, N, omega, sinJet };
+    jresult result = { out, NULL, 0 };
+    jphase_point(p, result);
 }
 
 TMM_EXPORT("tmm_phase_jacobian")
@@ -465,20 +591,29 @@ void tmm_phase_jacobian(double lambda, double theta_deg, int pol,
                         const double *n0jet, const double *nsjet,
                         const double *layerJets, const double *thick, int N,
                         double omega, const double *sinJet, double *out, double *deriv) {
-    jet *layerN = (jet *)malloc(sizeof(jet) * (N > 0 ? N : 1));
-    jphase_jacobian_scratch scratch;
-    if (!layerN || !jphase_jacobian_alloc(N, &scratch)) {
-        free(layerN);
-        fill_nan(out, 10); fill_nan(deriv, 10L * N);
-        return;
-    }
-    for (int k = 0; k < N; k++) layerN[k] = jread(&layerJets[8 * k]);
-    jet sine;
-    if (sinJet) sine = jread(sinJet);
-    jphase_jacobian_core(lambda, omega, theta_deg, pol, jread(n0jet), jread(nsjet),
-                         layerN, thick, N, sinJet ? &sine : NULL, out, deriv, scratch);
-    jphase_jacobian_free(scratch);
-    free(layerN);
+    jpoint p = { lambda, theta_deg, pol, n0jet, nsjet, layerJets, thick, N, omega, sinJet };
+    jresult result = { out, deriv, 0 };
+    jphase_point(p, result);
+}
+
+TMM_EXPORT("tmm_coefficient_jets")
+void tmm_coefficient_jets(double lambda, double theta_deg, int pol,
+                          const double *n0jet, const double *nsjet,
+                          const double *layerJets, const double *thick, int N,
+                          double omega, const double *sinJet, double *out33) {
+    jpoint p = { lambda, theta_deg, pol, n0jet, nsjet, layerJets, thick, N, omega, sinJet };
+    jresult result = { out33, NULL, 1 };
+    jphase_point(p, result);
+}
+
+TMM_EXPORT("tmm_coefficient_thickness_jets")
+void tmm_coefficient_thickness_jets(double lambda, double theta_deg, int pol,
+                                    const double *n0jet, const double *nsjet,
+                                    const double *layerJets, const double *thick, int N,
+                                    double omega, const double *sinJet, double *out33, double *deriv16N) {
+    jpoint p = { lambda, theta_deg, pol, n0jet, nsjet, layerJets, thick, N, omega, sinJet };
+    jresult result = { out33, deriv16N, 1 };
+    jphase_point(p, result);
 }
 
 /* ── Exported: batched phase Jacobian over a wavelength grid ─────────────────
@@ -510,10 +645,10 @@ void tmm_phase_jacobian_spectrum(const double *lambdas, int nLam,
         }
         jet sine;
         if (sinJets) sine = jread(&sinJets[8 * (long)li]);
+        jresult result = { &out[10 * (long)li], &deriv[10L * N * li], 0 };
         jphase_jacobian_core(lambdas[li], omegas[li], theta_at(theta_deg, nTheta, li), pol,
                              jread(&n0jets[8 * (long)li]), jread(&nsjets[8 * (long)li]),
-                             layerN, thick, N, sinJets ? &sine : NULL,
-                             &out[10 * (long)li], &deriv[10L * N * li], scratch);
+                             layerN, thick, N, sinJets ? &sine : NULL, result, scratch);
     }
     jphase_jacobian_free(scratch);
     free(layerN);

@@ -36,25 +36,45 @@ impl Chunk<'_> {
             self.angles_deg[0]
         }
     }
+
+    /// At normal incidence the cosine is one and both admittances equal the index
+    /// (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7). Keep the general arithmetic if
+    /// Snell's divisor can vanish or multiplication and division can differ in
+    /// the sign of a zero component.
+    fn shared_normal(&self, width: usize) -> bool {
+        let range = self.start..self.start + width;
+        let ordinary = |indices: &[Complex64]| {
+            indices[range.clone()]
+                .iter()
+                .all(|n| n.re > 0.0 && n.im.is_sign_positive() && n.norm_sqr() > 0.0)
+        };
+        range.clone().all(|i| self.angle(i) == 0.0)
+            && ordinary(&self.stack.incident)
+            && ordinary(&self.stack.substrate)
+            && self.stack.layers.iter().all(|layer| ordinary(&layer.index))
+    }
 }
 
-/// The s and p coefficients of the wavelengths of `chunk` from its start, as many as the widest
+/// The requested coefficients of the wavelengths of `chunk` from its start, as many as the widest
 /// lanes the processor has, or none where fewer wavelengths are left, the processor has no
 /// lanes, or a layer is at its critical angle in a lane.
-pub(crate) fn solve(chunk: &Chunk<'_>) -> Option<Vec<(Coefficients, Coefficients)>> {
+pub(crate) fn solve<const N: usize>(
+    chunk: &Chunk<'_>,
+    polarizations: [Polarization; N],
+) -> Option<Vec<[Coefficients; N]>> {
     let left = chunk.wavelengths_nm.len() - chunk.start;
     #[cfg(target_arch = "x86_64")]
     {
         if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: the processor has AVX2, checked above.
-            return unsafe { avx2::chunk(chunk) }.map(Vec::from);
+            return unsafe { avx2::chunk(chunk, polarizations) }.map(Vec::from);
         }
         if left >= sse2::W {
             // SAFETY: SSE2 is part of every x86_64 processor.
-            return unsafe { sse2::chunk(chunk) }.map(Vec::from);
+            return unsafe { sse2::chunk(chunk, polarizations) }.map(Vec::from);
         }
     }
-    let _ = left;
+    let _ = (left, polarizations);
     None
 }
 
@@ -188,10 +208,10 @@ macro_rules! kernel {
 
         /// `arith::rescale` in every lane: the largest real or imaginary part of each lane's
         /// matrix, taken in the scalar code's order, and the lanes past the threshold divided by
-        /// it. Returns the log of each lane's divisor, 0 where nothing was done.
+        /// it. Accumulate the log divisors only where a phase was held or a matrix rescaled.
         #[inline]
         #[target_feature(enable = $feature)]
-        fn rescale(m: &mut M) -> [f64; W] {
+        fn rescale(m: &mut M, scales: &mut [Product; W], excess: &[f64; W]) {
             let mut scale = splat(0.0);
             for z in [m.a, m.b, m.c, m.d] {
                 // `f64::max` keeps the running value where the new one is not a number, as the
@@ -199,13 +219,24 @@ macro_rules! kernel {
                 scale = max(abs(z.re), scale);
                 scale = max(abs(z.im), scale);
             }
-            if !any_above(scale, crate::arith::RESCALE_THRESHOLD) {
-                return [0.0; W];
+            let large = any_above(scale, crate::arith::RESCALE_THRESHOLD);
+            if large || any_above(load(excess), 0.0) {
+                accumulate_scales(m, scales, excess, large);
             }
-            let mut logs = [0.0; W];
+        }
+
+        #[cold]
+        #[target_feature(enable = $feature)]
+        fn accumulate_scales(m: &mut M, scales: &mut [Product; W], excess: &[f64; W], large: bool) {
+            if !large {
+                for l in 0..W {
+                    scales[l].add_scales(excess[l], 0.0);
+                }
+                return;
+            }
             let mut lanes: [Mat2; W] = core::array::from_fn(|l| lane(m, l));
             for l in 0..W {
-                logs[l] = crate::arith::rescale(&mut lanes[l]);
+                scales[l].add_scales(excess[l], crate::arith::rescale(&mut lanes[l]));
             }
             *m = M {
                 a: load_c(&core::array::from_fn(|l| lanes[l].a)),
@@ -213,13 +244,28 @@ macro_rules! kernel {
                 c: load_c(&core::array::from_fn(|l| lanes[l].c)),
                 d: load_c(&core::array::from_fn(|l| lanes[l].d)),
             };
-            logs
         }
 
-        /// The s and p coefficients of the `W` wavelengths of `chunk` from its start, or none
+        /// The requested coefficients of the `W` wavelengths of `chunk` from its start, or none
         /// where a layer is at its critical angle in a lane.
         #[target_feature(enable = $feature)]
-        pub(super) fn chunk(chunk: &Chunk<'_>) -> Option<[(Coefficients, Coefficients); W]> {
+        pub(super) fn chunk<const N: usize>(
+            chunk: &Chunk<'_>,
+            polarizations: [Polarization; N],
+        ) -> Option<[[Coefficients; N]; W]> {
+            if chunk.shared_normal(W) {
+                let one = evaluate::<true, 1>(chunk, [polarizations[0]])?;
+                Some(one.map(|[c]| [c; N]))
+            } else {
+                evaluate::<false, N>(chunk, polarizations)
+            }
+        }
+
+        #[target_feature(enable = $feature)]
+        fn evaluate<const NORMAL: bool, const N: usize>(
+            chunk: &Chunk<'_>,
+            polarizations: [Polarization; N],
+        ) -> Option<[[Coefficients; N]; W]> {
             let at = |l: usize| chunk.start + l;
             let stack = chunk.stack;
             let wavelengths: [f64; W] = core::array::from_fn(|l| chunk.wavelengths_nm[at(l)]);
@@ -227,18 +273,27 @@ macro_rules! kernel {
                 core::array::from_fn(|l| Incidence::new(chunk.angle(at(l))));
             let n0: [Complex64; W] = core::array::from_fn(|l| stack.incident[at(l)]);
             let ns: [Complex64; W] = core::array::from_fn(|l| stack.substrate[at(l)]);
-            let ends = |pol: Polarization| -> [(Complex64, Vec2); W] {
+            let cosines: [(Complex64, Complex64); W] = core::array::from_fn(|l| {
+                if NORMAL {
+                    (crate::arith::ONE, crate::arith::ONE)
+                } else {
+                    (
+                        incident_cos_theta(n0[l], incidence[l]),
+                        snell_cos_theta(n0[l], incidence[l], ns[l]),
+                    )
+                }
+            });
+            let ends = polarizations.map(|pol| -> [(Complex64, Vec2); W] {
                 core::array::from_fn(|l| {
-                    let eta0 = admittance(n0[l], incident_cos_theta(n0[l], incidence[l]), pol);
-                    let cos_s = snell_cos_theta(n0[l], incidence[l], ns[l]);
-                    (eta0, substrate_vector(ns[l], cos_s, pol))
+                    let (cos0, cos_s) = cosines[l];
+                    (
+                        admittance(n0[l], cos0, pol),
+                        substrate_vector(ns[l], cos_s, pol),
+                    )
                 })
-            };
-            let (ends_s, ends_p) = (ends(Polarization::S), ends(Polarization::P));
-
-            let (mut m_s, mut m_p) = (identity(), identity());
-            let mut scales_s = [Product::new(); W];
-            let mut scales_p = [Product::new(); W];
+            });
+            let mut matrices = [identity(); N];
+            let mut scales = [[Product::new(); W]; N];
             for layer in &stack.layers {
                 let d = layer.thickness_nm;
                 // Not positive, NaN included: the layer is absent.
@@ -252,7 +307,11 @@ macro_rules! kernel {
                 let mut excess = [0.0; W];
                 for l in 0..W {
                     n[l] = layer.index[at(l)];
-                    cos_theta[l] = snell_cos_theta(n0[l], incidence[l], n[l]);
+                    cos_theta[l] = if NORMAL {
+                        crate::arith::ONE
+                    } else {
+                        snell_cos_theta(n0[l], incidence[l], n[l])
+                    };
                     if at_critical_angle(cos_theta[l]) {
                         return None;
                     }
@@ -263,29 +322,22 @@ macro_rules! kernel {
                 let (n, cos_theta) = (load_c(&n), load_c(&cos_theta));
                 let (cos_d, sin_d) = (load_c(&cos_d), load_c(&sin_d));
                 // `layer::admittance`: n cos(theta) for s, n / cos(theta) for p.
-                for (m, scales, eta) in [
-                    (&mut m_s, &mut scales_s, mul_c(n, cos_theta)),
-                    (&mut m_p, &mut scales_p, div_c(n, cos_theta)),
-                ] {
-                    *m = mul_m(*m, phase_m(cos_d, sin_d, eta));
-                    let rescales = rescale(m);
-                    for l in 0..W {
-                        scales[l].add_scales(excess[l], rescales[l]);
-                    }
+                for p in 0..N {
+                    let eta = match polarizations[p] {
+                        _ if NORMAL => n,
+                        Polarization::S => mul_c(n, cos_theta),
+                        Polarization::P => div_c(n, cos_theta),
+                    };
+                    matrices[p] = mul_m(matrices[p], phase_m(cos_d, sin_d, eta));
+                    rescale(&mut matrices[p], &mut scales[p], &excess);
                 }
             }
             Some(core::array::from_fn(|l| {
-                let close = |m: &M, scales: &[Product; W], ends: &[(Complex64, Vec2); W]| {
-                    let product = Product {
-                        m: lane(m, l),
-                        ..scales[l]
-                    };
-                    finish(&product, ends[l].0, ends[l].1)
-                };
-                (
-                    close(&m_s, &scales_s, &ends_s),
-                    close(&m_p, &scales_p, &ends_p),
-                )
+                core::array::from_fn(|p| {
+                    scales[p][l].m = lane(&matrices[p], l);
+                    let (eta0, substrate) = ends[p][l];
+                    finish(&scales[p][l], eta0, substrate)
+                })
             }))
         }
     };
@@ -480,7 +532,7 @@ mod tests {
     type Case = (Vec<f64>, Vec<f64>, GridStack);
 
     /// s and p at each wavelength of a chunk.
-    type Pairs = Vec<(Coefficients, Coefficients)>;
+    type Pairs = Vec<[Coefficients; 2]>;
 
     /// A grid of `n` wavelengths from 400 nm with indices that change along it.
     fn grid(n: usize, angles: Vec<f64>, n0: Complex64, layers: &[(f64, f64, f64)]) -> Case {
@@ -516,6 +568,14 @@ mod tests {
                 }
             })
             .collect();
+        let mut singular = grid(5, vec![0.0], air, &quarter);
+        singular.2.layers[1].index[2] = Complex64::new(f64::MIN_POSITIVE, 0.0);
+        singular.2.substrate[3] = Complex64::new(0.0, 0.0);
+        let mut opaque = grid(7, vec![0.0], air, &[(2.0, 0.0, 5000.0); 6]);
+        for layer in &mut opaque.2.layers {
+            layer.index[1].im = 1.0;
+            layer.index[3].im = 0.7;
+        }
         vec![
             (
                 "dielectric stack, normal incidence",
@@ -566,6 +626,21 @@ mod tests {
                     ],
                 ),
             ),
+            (
+                "normal incidence, absorbing incident medium and opaque layers",
+                grid(
+                    9,
+                    vec![0.0, -0.0, 0.0, -0.0, 0.0, 0.0, 0.0, 0.001, 0.0],
+                    Complex64::new(1.5, 0.01),
+                    &[(2.0, 1.0, 5000.0); 6],
+                ),
+            ),
+            (
+                "signed zero in the incident admittance",
+                grid(7, vec![-0.0], Complex64::new(1.0, -0.0), &quarter),
+            ),
+            ("Snell's divisor underflows or vanishes", singular),
+            ("only some lanes held back or rescaled", opaque),
         ]
     }
 
@@ -583,19 +658,20 @@ mod tests {
                 let mut widths: Vec<(usize, Option<Pairs>)> = Vec::new();
                 #[cfg(target_arch = "x86_64")]
                 {
+                    let both = [Polarization::S, Polarization::P];
                     if left >= sse2::W {
                         // SAFETY: SSE2 is part of every x86_64 processor.
-                        widths.push((sse2::W, unsafe { sse2::chunk(&chunk) }.map(Vec::from)));
+                        widths.push((sse2::W, unsafe { sse2::chunk(&chunk, both) }.map(Vec::from)));
                     }
                     if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
                         // SAFETY: the processor has AVX2, checked above.
-                        widths.push((avx2::W, unsafe { avx2::chunk(&chunk) }.map(Vec::from)));
+                        widths.push((avx2::W, unsafe { avx2::chunk(&chunk, both) }.map(Vec::from)));
                     }
                 }
                 for (width, got) in widths {
                     let got =
                         got.unwrap_or_else(|| panic!("{name}: no lane is at a critical angle"));
-                    for (l, (s, p)) in got.iter().enumerate() {
+                    for (l, [s, p]) in got.iter().enumerate() {
                         let i = start + l;
                         assert_eq!(
                             bits(s),
