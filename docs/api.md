@@ -1090,7 +1090,7 @@ The phase calls differentiate with respect to the angular frequency $\omega = 2\
 
 tmmcore uses $\tilde n = n + ik$ with $e^{-i\omega t}$, the complex conjugate of Macleod's convention. The phase is $\phi$ in Macleod's convention, the negative of the argument of $r$ or $t$ as tmmcore computes them, and GD, GDD and TOD are $-d\phi/d\omega$, $-d^2\phi/d\omega^2$ and $-d^3\phi/d\omega^3$, as he defines them. So all of them equal his. Positive GDD means the red end of a pulse arrives first.
 
-$r_p$ has the sign of thin-film practice, $r_p = r_s$ at normal incidence. [Conventions](getting-started.md#conventions) explains the 180° this puts into an ellipsometric $\Delta$, and the [ellipsometry example](examples.md#ellipsometry-of-an-oxide-on-silicon) computes one.
+$r_p$ has the sign of thin-film practice, $r_p = r_s$ at normal incidence. [Conventions](conventions.md) explains the 180° this puts into an ellipsometric $\Delta$, and the [ellipsometry example](examples.md#ellipsometry-of-an-oxide-on-silicon) computes one.
 
 ## Jet arithmetic
 

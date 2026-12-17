@@ -88,7 +88,7 @@ Angles are in degrees from the normal. The [API reference](https://aai2k.github.
 | Complex numbers | `[re, im]` pairs, in jets and the primitives |
 | Layer order | incident medium first, substrate last |
 
-This is the complex conjugate of Macleod's convention. R, T and A are the same under conjugation; the phase calls report phase in Macleod's convention, as [Units and signs](https://aai2k.github.io/tmmcore/api/#units-and-signs) explains. [Getting started](https://aai2k.github.io/tmmcore/getting-started/#conventions) adds the conventions for an absorbing incident medium.
+This is the complex conjugate of Macleod's convention. R, T and A are the same under conjugation; the phase calls report phase in Macleod's convention, as [Units and signs](https://aai2k.github.io/tmmcore/api/#units-and-signs) explains. [Conventions](https://aai2k.github.io/tmmcore/conventions/) covers absorbing incident media and polarization signs.
 
 ## Language guides
 

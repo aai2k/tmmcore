@@ -4,6 +4,8 @@ title: C guide
 
 # C
 
+See [Conventions](conventions.md) for units, layer order, polarization and the sign of the extinction coefficient.
+
 tmmcore needs a C99 compiler and the math library. [`tmmcore.h`](https://github.com/aai2k/tmmcore/blob/main/src/c/tmmcore.h) declares every call. The C tabs in the [API reference](api.md) give the arguments and output sizes.
 
 ## Build

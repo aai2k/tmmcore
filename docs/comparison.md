@@ -2,7 +2,7 @@
 
 How long does it take to calculate a spectrum in each language? The tables below give wall time in **milliseconds** for the same wavelength band in s and p. Lower is faster. All measurements are on CPU.
 
-We measured the **17 December 2026 source build** of tmmcore on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). The Python wheel, C library, Rust crate and WebAssembly module were built from this checkout. See [how to reproduce the measurements](#how-the-timing-was-done).
+We measured the **17 December 2026 source build** of tmmcore on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). The language tables use the [same source revision](https://github.com/aai2k/tmmcore/commit/2e5b994f6f3c6b55c200c2fefebe25d0bb113cea) for JavaScript, the Python wheel, C library, Rust crate and WebAssembly module. See [how to reproduce the measurements](#how-the-timing-was-done).
 
 ## Speed on one stack
 
@@ -16,14 +16,14 @@ One call per spectrum, one thread per call. At normal incidence the two polariza
 
 | Layers × points | JavaScript | WASM | Python | Rust | C |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × 71 | 0.357 | 0.028 | 0.059 | 0.010 | 0.020 |
-| 21 × 71 | 2.288 | 0.119 | 0.153 | 0.038 | 0.089 |
-| 7 (Ag) × 71 | 0.582 | 0.044 | 0.074 | 0.015 | 0.032 |
-| 40 × 71 | 4.678 | 0.210 | 0.261 | 0.068 | 0.167 |
-| 4 × 701 | 5.646 | 0.241 | 0.268 | 0.145 | 0.198 |
-| 21 × 701 | 26.58 | 1.180 | 1.044 | 0.347 | 1.277 |
-| 7 (Ag) × 701 | 9.470 | 0.409 | 0.391 | 0.130 | 0.315 |
-| 40 × 701 | 50.91 | 3.068 | 1.913 | 0.679 | 2.058 |
+| 4 × 71 | 0.356 | 0.029 | 0.060 | 0.010 | 0.020 |
+| 21 × 71 | 1.555 | 0.112 | 0.156 | 0.038 | 0.090 |
+| 7 (Ag) × 71 | 0.582 | 0.044 | 0.076 | 0.015 | 0.032 |
+| 40 × 71 | 3.007 | 0.205 | 0.273 | 0.068 | 0.168 |
+| 4 × 701 | 3.680 | 0.244 | 0.269 | 0.087 | 0.198 |
+| 21 × 701 | 16.82 | 1.106 | 1.505 | 0.338 | 0.913 |
+| 7 (Ag) × 701 | 6.222 | 0.398 | 0.390 | 0.131 | 0.316 |
+| 40 × 701 | 47.33 | 2.991 | 1.925 | 0.618 | 1.735 |
 
 <!-- /core-single -->
 
@@ -35,14 +35,14 @@ In the two columns with paired timings, read **one thread / default threads**. t
 
 | Layers × points | tmmcore | tmm_faster | tmm_fast | Byrnes | tmmax |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × 71 | 0.059 | 0.081 / 0.018 | 5.530 / 5.629 | 8.203 | 8.513 |
-| 21 × 71 | 0.153 | 0.341 / 0.047 | 6.641 / 6.650 | 26.30 | 9.205 |
-| 7 (Ag) × 71 | 0.074 | 0.127 / 0.026 | 5.756 / 5.842 | 18.48 | 9.123 |
-| 40 × 71 | 0.261 | 0.633 / 0.122 | 7.824 / 8.253 | 76.12 | 10.78 |
-| 4 × 701 | 0.268 | 0.772 / 0.127 | 22.90 / 23.19 | 136.7 | 10.33 |
-| 21 × 701 | 1.044 | 3.464 / 0.385 | 32.30 / 30.28 | 438.9 | 19.40 |
-| 7 (Ag) × 701 | 0.391 | 1.230 / 0.214 | 24.10 / 27.66 | 192.6 | 12.04 |
-| 40 × 701 | 1.913 | 6.335 / 0.651 | 35.48 / 33.40 | 769.1 | 25.37 |
+| 4 × 71 | 0.060 | 0.080 / 0.018 | 9.141 / 5.590 | 8.203 | 8.620 |
+| 21 × 71 | 0.156 | 0.341 / 0.047 | 11.09 / 6.516 | 26.30 | 9.264 |
+| 7 (Ag) × 71 | 0.076 | 0.127 / 0.023 | 9.814 / 5.783 | 18.48 | 9.186 |
+| 40 × 71 | 0.273 | 0.662 / 0.083 | 12.47 / 8.667 | 76.12 | 10.54 |
+| 4 × 701 | 0.269 | 0.831 / 0.111 | 37.19 / 31.96 | 136.7 | 10.49 |
+| 21 × 701 | 1.505 | 5.216 / 0.390 | 46.57 / 36.87 | 438.9 | 20.30 |
+| 7 (Ag) × 701 | 0.390 | 1.272 / 0.168 | 24.25 / 43.58 | 192.6 | 18.73 |
+| 40 × 701 | 1.925 | 6.358 / 0.704 | 34.45 / 31.76 | 769.1 | 26.57 |
 
 <!-- /python-single -->
 
@@ -56,10 +56,10 @@ Each batch uses the same 128 sets of thicknesses in every language, with a 10% s
 
 | Layers × points | JavaScript | WASM | Python | Rust | C |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × 71 | 49.79 | 3.984 | 8.102 | 1.283 | 2.620 |
-| 21 × 71 | 231.2 | 17.48 | 22.36 | 5.040 | 12.86 |
-| 7 (Ag) × 71 | 82.04 | 10.66 | 10.52 | 2.401 | 6.584 |
-| 40 × 71 | 636.4 | 52.59 | 37.72 | 14.88 | 39.66 |
+| 4 × 71 | 49.96 | 3.986 | 8.154 | 1.250 | 2.636 |
+| 21 × 71 | 229.2 | 17.11 | 22.18 | 4.997 | 12.93 |
+| 7 (Ag) × 71 | 81.26 | 10.30 | 10.46 | 1.921 | 4.605 |
+| 40 × 71 | 626.0 | 51.01 | 37.85 | 9.446 | 25.72 |
 
 <!-- /core-batch -->
 
@@ -71,10 +71,10 @@ Each batch uses the same 128 sets of thicknesses in every language, with a 10% s
 
 | Layers × points | tmmcore | tmm_faster | tmm_fast | Byrnes |
 | --- | ---: | ---: | ---: | ---: |
-| 4 × 71 | 8.102 | 10.79 / 2.578 | 28.47 / 17.22 | 1079.6 |
-| 21 × 71 | 22.36 | 47.14 / 7.645 | 103.9 / 44.59 | 3446.2 |
-| 7 (Ag) × 71 | 10.52 | 17.05 / 3.362 | 41.49 / 20.89 | 1540.5 |
-| 40 × 71 | 37.72 | 84.91 / 18.18 | 193.3 / 128.2 | 6145.4 |
+| 4 × 71 | 8.154 | 10.86 / 2.585 | 28.45 / 17.88 | 1071.2 |
+| 21 × 71 | 22.18 | 45.96 / 7.039 | 97.29 / 45.80 | 3352.1 |
+| 7 (Ag) × 71 | 10.46 | 17.09 / 3.349 | 39.01 / 20.94 | 1482.3 |
+| 40 × 71 | 37.85 | 85.66 / 12.48 | 193.0 / 96.94 | 6459.5 |
 
 <!-- /python-batch -->
 

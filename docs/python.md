@@ -4,6 +4,8 @@ title: Python guide
 
 # Python
 
+See [Conventions](conventions.md) for units, layer order, polarization and the sign of the extinction coefficient.
+
 The wheel includes the C kernel and calls it through ctypes. The [API reference](api.md) lists the arguments and results for each function.
 
 ## Install

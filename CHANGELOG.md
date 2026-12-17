@@ -42,7 +42,7 @@
 
 ### Changed
 - The calls have one set of names, the same in JavaScript and on the WebAssembly instance. The 0.4 names keep their arguments and results through 0.5.x, warn once on first use, and are removed in 0.6.0. [The names of 0.4](docs/api.md#the-names-of-04) maps each to its 0.5 name.
-- `tmmCoefficientJets`, `tmmCoefficientThicknessJets`, `coefficientPhaseDispersion` and `coefficientPhaseThicknessDerivatives` warn once and are removed in 0.6.0, with no replacement.
+- `tmmCoefficientJets`, `tmmCoefficientThicknessJets`, `coefficientPhaseDispersion` and `coefficientPhaseThicknessDerivatives` warn once in 0.5.x. The planned removal was withdrawn in 0.6.0. All four remain available.
 - `growingEval` is replaced by `growingStack`, which takes the stack, and whose `setTop` takes the growing layer's index given as a medium is. The instance's `monitorCurve` and `depositionSpectra` still take their 0.4 arguments through 0.5.x and warn once when they do.
 - The 0.5 phase calls take the incident sine as `sine`, which the 0.4 phase names take as `sinTheta0Jet` and `sinJets`. They take no `omega`; the 0.4 phase names still do.
 - A layer missing its index or its thickness throws a `TypeError` naming the layer. 0.4 skipped a layer without a thickness as if it were absent, and failed with an unrelated error on one without an index.

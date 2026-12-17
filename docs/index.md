@@ -1,6 +1,6 @@
 # tmmcore
 
-Calculate reflectance, transmittance and absorptance for a thin-film stack, from a single coated surface to a plate coated on both faces. The [API reference](api.md) shows the same calculation in four languages.
+Calculate reflectance, transmittance and absorptance for a thin-film stack, from a single coated surface to a plate coated on both faces. Start with [Conventions](conventions.md) for units and signs. The [API reference](api.md) shows the same calculation in four languages.
 
 <div class="grid cards" markdown>
 

@@ -78,7 +78,7 @@ The same inputs given to [Steven Byrnes' `tmm`](https://github.com/sbyrnes321/tm
 
 It uses the **same** $\tilde n = n + ik$ convention and time factor as tmmcore, so values transfer verbatim with no conjugation. There is no material-data confound: the wavelength grid, the complex indices and the thicknesses are precomputed into a shared file that both read. Only the mathematics differs.
 
-The cases run at normal incidence, and at 30° and 60°, where s and p part and the p admittance $n/\cos\theta$ is under test. R and T come from `rta()`, and the complex reflection coefficient from `phase()`. $r_s$ is compared as it stands and $r_p$ with its sign reversed, since Byrnes takes the Fresnel sign for p (see [Conventions](getting-started.md#conventions)), so the comparison also checks that statement about the sign.
+The cases run at normal incidence, and at 30° and 60°, where s and p part and the p admittance $n/\cos\theta$ is under test. R and T come from `rta()`, and the complex reflection coefficient from `phase()`. $r_s$ is compared as it stands and $r_p$ with its sign reversed, since Byrnes takes the Fresnel sign for p (see [Conventions](conventions.md)), so the comparison also checks that statement about the sign.
 
 Byrnes' outputs are committed, so this needs no Python:
 
