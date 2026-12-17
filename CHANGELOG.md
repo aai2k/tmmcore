@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.1.1
+
+- Shortened the crate README. The Rust API and calculations are unchanged.
+
 ## Rust 0.1.0
 
 - First Rust crate with the shared power, thickness-derivative, needle, phase and deposition calls.

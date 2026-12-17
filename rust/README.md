@@ -57,12 +57,4 @@ Wavelengths and thicknesses are in nm. Angles are in degrees from the normal. La
 
 `cargo test` checks recorded JavaScript and C reference results, finite differences, closed forms and Essential Macleod reference designs. It also compares field profiles and admittances with JavaScript TFStudio. The tests run from the crate package with the same recorded inputs.
 
-From the repository root, `node rust/tools/reference/public-api.mjs` checks the shared calls against JavaScript and the C WebAssembly build and records their results for the Rust tests.
-
-## Releasing
-
-Publish the first version from the crate directory with `cargo publish`. Run `cargo publish --dry-run` first to check the package.
-
-For later versions, add a GitHub Actions [trusted publisher](https://crates.io/docs/trusted-publishing) on crates.io for `aai2k/tmmcore`, workflow `publish-rust.yml`, and environment `crates-io`. Push a `rust-vX.Y.Z` tag that matches the crate version in `Cargo.toml`. The workflow tests and packages the crate before publishing.
-
 [MIT licence](https://github.com/aai2k/tmmcore/blob/main/LICENSE) © Andrey Achapovsky
