@@ -1,0 +1,58 @@
+name: Stage tmmcore for npm review
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package.json version, without a leading v
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check package name and requested version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const pkg = require('./package.json')
+          assert.equal(pkg.name, 'tmmcore')
+          assert.equal(pkg.version, process.env.REQUESTED_VERSION)
+          NODE
+      - run: npm test
+      - run: npm run compare
+      - run: npm pack --dry-run
+
+  stage:
+    needs: verify
+    environment: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm install --global npm@11.16.0 --ignore-scripts
+      - name: Submit for maintainer approval on npm
+        run: npm stage publish
