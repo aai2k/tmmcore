@@ -6,12 +6,41 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to publish from a successful main build. Leave blank to test only.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  release:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_release_wheels.py
+      - id: source
+        name: Match the tag to a tested build on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: python3 scripts/release_wheels.py
+
   wheels:
+    needs: release
+    if: ${{ !cancelled() && !failure() && !needs.release.outputs.run_id }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -38,12 +67,43 @@ jobs:
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
+          if-no-files-found: error
 
-  # A version tag publishes the tested wheels to PyPI through a trusted
-  # publisher, with no token stored in the repository.
+  # Only the checked wheels reach the job with publishing credentials.
+  collect:
+    needs: [release, wheels]
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.release.outputs.run_id != '' || needs.wheels.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release.outputs.run_id || github.run_id }}
+          pattern: wheels-*
+          path: incoming
+      - name: Check all five wheels and recheck the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+          RELEASE_TAG: v${{ needs.release.outputs.version }}
+        run: python3 scripts/release_wheels.py incoming
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-wheels
+          path: dist/*.whl
+          if-no-files-found: error
+          overwrite: true
+
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: wheels
+    needs: collect
+    if: ${{ !cancelled() && needs.collect.result == 'success' }}
+    concurrency: pypi-${{ inputs.release_tag || github.ref_name }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -51,7 +111,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: wheels-*
-          merge-multiple: true
+          name: pypi-wheels
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
