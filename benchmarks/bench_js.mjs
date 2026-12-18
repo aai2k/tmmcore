@@ -21,9 +21,9 @@ import { instantiateTmmWasm } from '../src/wasm/index.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { version } = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 
-const wasmPath = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
+const wasmPath = join(HERE, '..', 'src', 'wasm', 'tmm_kernel_simd.wasm');
 if (!existsSync(wasmPath)) {
-    console.error('tmm_kernel.wasm not found; build it with `npm run build:wasm`.');
+    console.error('tmm_kernel_simd.wasm not found; build it with `npm run build:wasm`.');
     process.exit(1);
 }
 const wasm = await instantiateTmmWasm(readFileSync(wasmPath));
@@ -130,5 +130,5 @@ for (const { c, stack, dPY, dWPY } of rows) {
 }
 
 writeFileSync(join(HERE, 'results_js.json'),
-    JSON.stringify({ versions: { node: process.version, tmmcore: version }, results: out }, null, 1));
+    JSON.stringify({ versions: { node: process.version, tmmcore: version }, wasm: 'SIMD128', results: out }, null, 1));
 console.log('\nwrote results_js.json');

@@ -1,6 +1,6 @@
 # Accuracy checks
 
-Run `npm test` from the repository root for the JavaScript and WebAssembly checks, `npm run compare` for the comparisons with Byrnes’ `tmm`, and `npm run examples` for the examples. The native C build needs a C compiler. [Python and Rust](#python-and-rust) have their own test commands. The 17 December 2026 source build includes checks of mixed stacks, coefficient jets and heap exhaustion alongside the [language benchmarks](comparison.md).
+Run `npm test` from the repository root for the JavaScript and WebAssembly checks, `npm run compare` for the comparisons with Byrnes’ `tmm`, and `npm run examples` for the examples. The native C build needs a C compiler. [Python and Rust](#python-and-rust) have their own test commands. The spectrum tests compare individual wavelengths with the scalar WebAssembly kernel and, where supported, the SIMD128 kernel. The [language benchmarks](comparison.md) cover both transparent and absorbing coatings.
 
 Each check answers a different question, and none of them covers the others. Two implementations can agree perfectly and both be wrong; matching a closed form in one special case says nothing about the general one.
 

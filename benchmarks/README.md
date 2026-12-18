@@ -61,6 +61,7 @@ TMMBENCH_THREADS=1 .venv/Scripts/python bench_fast.py    # fast libs -> results_
 .venv/Scripts/python bench_rust.py                       # results_rust.json
 node bench_js.mjs                                        # results_js.json
 node bench_js_batch.mjs                                  # results_js_batch.json
+.venv/Scripts/python bench_splitter.py                   # results_splitter_python.json
 node summarize.mjs --write                               # update the comparison page
 node summarize.mjs --check                               # check the generated tables
 .venv/Scripts/python probe_threads.py                    # cpu/wall of tmm_faster
@@ -70,11 +71,17 @@ node summarize.mjs --check                               # check the generated t
 
 On PowerShell set the thread pin with `$env:TMMBENCH_THREADS="1"` beforehand, and remove it with `Remove-Item Env:TMMBENCH_THREADS` before the default-thread run.
 
-`bench_js*.mjs` need `src/wasm/tmm_kernel.wasm`, which ships prebuilt. `bench_c.py` builds `bench_c.c` with `gcc`, or with the compiler `CC` names; on Windows the gcc of MSYS2's ucrt64 does.
+`bench_js*.mjs` time the prebuilt `src/wasm/tmm_kernel_simd.wasm` and require SIMD128 support. `bench_c.py` builds `bench_c.c` with `gcc`, or with the compiler `CC` names. On Windows the gcc of MSYS2's ucrt64 works.
 
 Timing is best-of-N with both a repetition floor and a wall-time floor per case. One "spectrum" is every wavelength on the grid for **both** polarizations, the unit an optimizer evaluates thousands of times per design.
 
-Run the drivers in one session. Report the date, platform, compiler and package versions, thread counts and worker timings on the comparison page. `--write` updates the five marked tables only.
+Run the drivers in one session. Report the date, platform, compiler and package versions, thread counts and worker timings on the comparison page. `--write` updates the marked tables only.
+
+### A transparent plate at 45°
+
+In the four standard stacks the first film has `k = 0.0005`. For a transparent coating, run `bench_splitter.py`. The [TFStudio plate](https://github.com/aai2k/TFStudio/blob/2b91e495c22010a84f63616b0c53d3cc215e6903/app/src/utils/coatingLibrary/builtin/beamsplittersAndPolarizers.ts#L279-L343) and its sampled indices are in `splitter.json`. The layers are [material, thickness in nm] pairs, starting on the incident side. The wavelength array is in nm. For each material, a scalar applies to all wavelengths. The Ta₂O₅ samples are for the absorbing control in `results_splitter.json`.
+
+The script times tmmcore and both thread settings of tmm_faster in separate processes, in forward and reverse order. Each process warms the call, chooses a repeat count with Python's `timeit`, then times five batches. It checks R and T for both polarizations to within 1e-12 after timing. This comparison uses the median of ten times per spectrum. The other timing drivers above report the fastest time.
 
 ### Threading
 
@@ -96,6 +103,7 @@ To run the Python worker benchmark with the checkout's native library, install `
 | `bench_fast.py` | `tmm_faster` / tmmcore wheel / `tmm_fast` / `tmmax`, single and batch |
 | `bench_js.mjs` | tmmcore JS and WASM, single stack, plus agreement check |
 | `bench_js_batch.mjs` | tmmcore JS and WASM, 128-stack batch |
+| `bench_splitter.py` | Python tmmcore and tmm_faster on the 39-layer plate at 45° |
 | `bench_c.c` | The tmmcore wheel's library timed from C, single stack and batch |
 | `bench_c.py` | Builds and runs `bench_c.c`, checks its outputs against the wheel, writes `results_c.json` |
 | `bench_rust.py` and `rust/main.rs` | Time the local Rust crate in release mode. `--check` runs only the reference checks and warm-up. |

@@ -9,6 +9,7 @@ const read = name => JSON.parse(readFileSync(new URL(`./results_${name}.json`, i
 const py = read('py'), js = read('js'), jsBatch = read('js_batch');
 const native = read('c'), rust = read('rust');
 const pinned = read('fast_t1'), defaults = read('fast');
+const plate = read('splitter_python');
 
 function row(data, name) {
     const result = data.results.find(r => r.name === name);
@@ -31,6 +32,23 @@ function table(columns, rows) {
 function label(r) {
     const layers = r.name.startsWith('AG') ? '7 (Ag)' : r.nLayers;
     return `${layers} × ${r.nLam}`;
+}
+
+function plateTable() {
+    const groups = [
+        ['tmmcore', 'one', 'tmmcore'],
+        ['tmm_faster', 'one', 'tmm_faster_one'],
+        ['tmm_faster', 'default', 'tmm_faster_default'],
+    ];
+    const rows = groups.map(([library, threads, key]) => {
+        const runs = plate.results[key];
+        const ms = runs.flatMap(run => run.ms).sort((a, b) => a - b);
+        if (ms.length !== 10 || !ms.every(t => Number.isFinite(t) && t > 0) ||
+            !runs.every(run => run.max_abs_error <= 1e-12)) throw new Error(`Invalid plate result for ${key}`);
+        const cpu = runs.map(run => run.cpu_over_wall.toFixed(1)).join(' / ');
+        return [library, threads, ((ms[4] + ms[5]) / 2).toFixed(3), cpu];
+    });
+    return table(['Python package', 'Threads', 'Median (ms)', 'CPU time / wall time, runs 1 and 2'], rows);
 }
 
 function coreTable(rows, batch) {
@@ -77,11 +95,15 @@ const batch = single.filter(r => r.nLam === 71);
 if (pinned.threads !== 1 || defaults.threads !== 'default') {
     throw new Error('Expected single-thread and default runs');
 }
+if (js.wasm !== 'SIMD128' || jsBatch.wasm !== 'SIMD128') {
+    throw new Error('Rerun the two JavaScript timing scripts with the SIMD module');
+}
 if (single.length !== 8 || batch.length !== 4) throw new Error('Expected 8 spectra and 4 batch cases');
 if ([pinned, defaults, native, rust, jsBatch].some(data => data.nbatch !== 128)) {
     throw new Error('Expected batches of 128 stacks');
 }
 const tables = {
+    'splitter-python': plateTable(),
     'core-single': coreTable(single, false),
     'python-single': pythonTable(single, false),
     'core-batch': coreTable(batch, true),
