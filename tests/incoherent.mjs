@@ -213,6 +213,7 @@ function spectrum(api, pol) {
         const expected = js.rta(flagged(point), wavelength, at);
         for (const key of ['R', 'T', 'A']) {
             assert.ok(grid[key] instanceof Float64Array);
+            assert.equal(grid[key][i], actual[key], `${wavelength} nm ${pol} mixed spectrum ${key}`);
             near(grid[key][i], expected[key], `${wavelength} nm ${pol} spectrum ${key}`);
             near(actual[key], expected[key], `${wavelength} nm ${pol} point ${key}`);
         }

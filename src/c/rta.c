@@ -4,6 +4,7 @@
  */
 
 #include "tmm_internal.h"
+#include "rta_simd.h"
 #include <float.h>
 
 /* Both directions through every coherent block use the same real transverse
@@ -26,15 +27,14 @@ typedef struct { double R, T, E; cx r; int by_transmission; } block_power;
 
 /* Walk the layers strictly between two media, in either direction. The
  * incident and exit half-spaces have indices -1 and N. */
-static block_power coherent_block(const rta_ray *ray, block_end from, block_end to) {
+static block_power coherent_block(const rta_ray *ray, block_end from, block_end to,
+                                  const mat2 *prefix) {
     const double *layers = ray->layers;
     int step = from.index < to.index ? 1 : -1;
     cx eta0 = from.field.y;
     vec2 substrate = to.field;
-    /* identity */
-    mat2 M;
-    M.a = cmk(1.0, 0.0); M.b = cmk(0.0, 0.0);
-    M.c = cmk(0.0, 0.0); M.d = cmk(1.0, 0.0);
+    mat2 M = { {1, 0}, {0, 0}, {0, 0}, {1, 0} };
+    if (prefix) M = *prefix;
     double logScale = 0.0;
     int by_transmission = from.transparent;
 
@@ -97,7 +97,7 @@ static double entrance_flux(const rta_ray *ray, block_end from, block_end to, do
 }
 
 static block_power mixed_block(const rta_ray *ray, block_end from, block_end to) {
-    block_power power = coherent_block(ray, from, to);
+    block_power power = coherent_block(ray, from, to, NULL);
     if (!power.by_transmission && fabs(power.E) < ESCAPE_THRESHOLD) {
         power.E = entrance_flux(ray, from, to, power.E);
     }
@@ -183,14 +183,15 @@ static block_power mixed_power(const rta_ray *ray, block_end incident, block_end
     return prepend_block(ray, incident, right, rear);
 }
 
-static void tmm_core(const rta_ray *ray, double *outR, double *outT, double *outA) {
+static void tmm_core(const rta_ray *ray, const mat2 *prefix,
+                     double *outR, double *outT, double *outA) {
     cx eta0 = layerAdmittance(ray->n0, incidentCosTheta(ray->n0, ray->a), ray->pol);
     cx cosine = snellCosTheta(ray->n0, ray->a, ray->ns);
     block_end incident = { -1, { cmk(1.0, 0.0), eta0 }, ray->n0.im == 0.0 };
     block_end substrate = { ray->N, substrateVector(ray->ns, cosine, ray->pol), ray->ns.im == 0.0 };
     block_power power = ray->incoherent
         ? mixed_power(ray, incident, substrate)
-        : coherent_block(ray, incident, substrate);
+        : coherent_block(ray, incident, substrate, prefix);
     /* Only the reflection of the first block interferes with the incident
      * wave in an absorbing ambient (Macleod §2.13, Eq. 2.163). */
     double A = layerAbsorptance(power.R, power.T, eta0, power.r);
@@ -222,7 +223,7 @@ void tmm_rta_mixed(double lambda_nm, double theta_deg, int pol,
     }
     rta_ray ray = { lambda_nm, incidence(theta_deg), pol, cmk(n0_re, n0_im),
                     cmk(ns_re, ns_im), layers, N, incoherent };
-    tmm_core(&ray, &out[0], &out[1], &out[2]);
+    tmm_core(&ray, NULL, &out[0], &out[1], &out[2]);
 }
 
 TMM_EXPORT("tmm_rta")
@@ -244,6 +245,43 @@ void tmm_rta(double lambda_nm, double theta_deg, int pol,
  * Outputs (each nLam): R, T, A for the requested polarization, or two
  * such triples in s, p order when both are requested. */
 
+/* Continue from the product of the leading transparent films. A mixed
+ * stack, a scalar tail or a group starting with a metal has no prefix. */
+static void grid_point(const rta_band *band, const rta_group *group, int li, int j) {
+    const grid_layout *g = band->grid;
+    double **out = band->out;
+    int first = group->first;
+    cx n0 = cmk(g->n0arr[2 * li], g->n0arr[2 * li + 1]);
+    cx ns = cmk(g->nsarr[2 * li], g->nsarr[2 * li + 1]);
+    if (first < g->N) layers_at(g, li, band->layers);
+    rta_ray ray = { g->lambdas[li], group->angles[j], band->pol, n0, ns,
+                    first ? band->layers + (size_t)3 * first : band->layers, g->N - first, band->incoherent };
+    const mat2 *product = first ? &group->product[0][j] : NULL;
+    tmm_core(&ray, product, &out[0][li], &out[1][li], &out[2][li]);
+    if (band->nPol == 1) return;
+    if (group->oblique[j]) {
+        ray.pol = 1;
+        const mat2 *p = first ? &group->product[1][j] : NULL;
+        tmm_core(&ray, p, &out[3][li], &out[4][li], &out[5][li]);
+    } else {
+        /* At normal incidence the two tilted admittances coincide
+         * (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7). */
+        for (int o = 0; o < 3; ++o) out[o + 3][li] = out[o][li];
+    }
+}
+
+static void grid_group(const rta_band *band, int start, int width) {
+    const grid_layout *g = band->grid;
+    rta_group group;
+    for (int j = 0; j < width; ++j) {
+        double theta = theta_at(g->theta_deg, g->nTheta, start + j);
+        group.angles[j] = incidence(theta);
+        group.oblique[j] = theta != 0.0;
+    }
+    group.first = rta_prefix(band, start, width, &group);
+    for (int j = 0; j < width; ++j) grid_point(band, &group, start + j, j);
+}
+
 static void rta_grid(const grid_layout *g, const double *incoherent,
                      int pol, int nPol, double **out) {
     int valid = valid_rta_inputs(pol, incoherent, g->N);
@@ -258,24 +296,11 @@ static void rta_grid(const grid_layout *g, const double *incoherent,
         return;
     }
 
-    for (int li = 0; li < g->nLam; li++) {
-        double theta = theta_at(g->theta_deg, g->nTheta, li);
-        cx n0 = cmk(g->n0arr[2 * li], g->n0arr[2 * li + 1]);
-        cx ns = cmk(g->nsarr[2 * li], g->nsarr[2 * li + 1]);
-        layers_at(g, li, layers);
-        rta_ray ray = { g->lambdas[li], incidence(theta), pol, n0, ns, layers, g->N, incoherent };
-        tmm_core(&ray, &out[0][li], &out[1][li], &out[2][li]);
-        if (nPol == 1) continue;
-        if (theta != 0.0) {
-            ray.pol = 1;
-            tmm_core(&ray, &out[3][li], &out[4][li], &out[5][li]);
-            continue;
-        }
-        /* At normal incidence the two tilted admittances coincide
-         * (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7). */
-        out[3][li] = out[0][li];
-        out[4][li] = out[1][li];
-        out[5][li] = out[2][li];
+    const rta_band band = { g, incoherent, pol, nPol, out, layers };
+    int width = rta_width(g, incoherent);
+    for (int li = 0; li < g->nLam; li += width) {
+        while (width > g->nLam - li) width /= 2;
+        grid_group(&band, li, width);
     }
 
     free(layers);

@@ -63,6 +63,8 @@ A jet is a complex array of shape (4,), the Taylor terms $[f,\ f',\ f''/2!,\ f''
 
 Pass all the wavelengths for one stack to `rta_spectrum`. For a coherent stack in just s or p, use [`rta_spectrum_polarized`](api.md#rtaspectrumpolarized). For sampled materials, use one-dimensional NumPy arrays for both `n` and `k` in every layer so the package can prepare the whole table at once. For a constant index, a scalar is enough.
 
+The [C kernel](c.md#a-spectrum) in an x86-64 wheel chooses AVX2 or SSE2 at runtime. It can calculate several wavelengths together on one thread. You can keep the same Python calls and worker count.
+
 For many independent stacks, time a serial loop first. Short tasks can cost more to schedule than to calculate. Threads can help on longer spectra because the C call releases the Python interpreter lock. With processes, create the pool once and keep the arrays in each worker when possible. The [worker timings](comparison.md#python-workers) show how the choice depends on the workload.
 
 ## From source

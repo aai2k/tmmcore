@@ -85,8 +85,8 @@ class Incoherent(unittest.TestCase):
         self.assertAlmostEqual(both["T"], expected, delta=1e-13)
 
     def test_dispersive_plate(self):
-        wavelengths, angles = [450, 550, 630], [0, 45, 65]
-        indices = np.array([1.54 + 1e-5j, 1.52 + 2e-5j, 1.51 + 4e-5j])
+        wavelengths, angles = [450, 550, 630, 700, 800], [0, 45, 65, 20, 55]
+        indices = np.array([1.54 + 1e-5j, 1.52 + 2e-5j, 1.51 + 4e-5j, 1.50 + 0j, 1.49 + 3e-5j])
         grid = tmmcore.rta_spectrum(plate(n=indices), wavelengths, angle=angles)
         stack, mask = separate_mask(plate(n=indices))
         flags = np.repeat(mask, 2)[::2]
@@ -95,7 +95,7 @@ class Incoherent(unittest.TestCase):
             for pol in ("s", "p", "avg"):
                 point = tmmcore.rta(plate(n=n), wavelength, angle=angle, pol=pol)
                 for key, value in point.items():
-                    self.assertAlmostEqual(value, grid[key if pol == "avg" else key + pol][i], delta=1e-12)
+                    self.assertEqual(value, grid[key if pol == "avg" else key + pol][i])
             for key in ("R", "T", "A"):
                 self.assertEqual(grid[key][i], (grid[key + "s"][i] + grid[key + "p"][i]) / 2)
 

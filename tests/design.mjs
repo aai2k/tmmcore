@@ -14,10 +14,10 @@ import * as J from '../src/js/jet.js';
 import { instantiateTmmWasm } from '../src/wasm/index.js';
 
 /** An instance of the built kernel; exits the test with SKIP when it is not built. */
-export async function loadKernel() {
-    const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'wasm', 'tmm_kernel.wasm');
-    if (!existsSync(path)) {
-        console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
+export async function loadKernel(file = 'tmm_kernel.wasm') {
+    const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'wasm', file);
+    if (file === 'tmm_kernel.wasm' && !existsSync(path)) {
+        console.log(`SKIP : src/wasm/${file} not built. Build it with: npm run build:wasm`);
         process.exit(0);
     }
     return instantiateTmmWasm(readFileSync(path));

@@ -1,0 +1,168 @@
+{
+  "date": "2026-12-18",
+  "os": "Windows 11 x64",
+  "cpu": "AMD Ryzen 7 260 w/ Radeon 780M Graphics",
+  "node": "v24.18.0",
+  "python": "3.14.6",
+  "numpy": "2.4.6",
+  "threads": 1,
+  "design": "TFStudio 39-layer nonpolarizing 50:50 plate on BK7, incident from air",
+  "design_source": "https://github.com/aai2k/TFStudio/blob/2b91e495c22010a84f63616b0c53d3cc215e6903/app/src/utils/coatingLibrary/builtin/beamsplittersAndPolarizers.ts#L279-L343",
+  "wavelengths_nm": {
+    "start": 525,
+    "stop": 575,
+    "count": 1001
+  },
+  "polarizations": [
+    "s",
+    "p"
+  ],
+  "cases": {
+    "splitter": "45 degrees",
+    "normal": "0 degrees",
+    "absorbing": "45 degrees, replace TiO2 with Ta2O5 at unchanged thicknesses"
+  },
+  "timing": "Milliseconds per spectrum after warm-up. Alternating order across ten pairs of batches. Speedup is the median of the paired release/source ratios.",
+  "rows": [
+    {
+      "implementation": "rust",
+      "case": "splitter",
+      "release": "0.2.0",
+      "release_calls_per_batch": 57,
+      "source_calls_per_batch": 104,
+      "release_ms": [1.8413982, 1.7965263, 1.802093, 1.7495456, 1.7400333, 1.8330439, 1.7805509, 1.7011825, 1.6909789, 1.7013912],
+      "source_ms": [0.9784625, 0.9779856, 0.964601, 0.9049712, 0.9021519, 0.9099471, 0.8773423, 0.8547327, 0.8618288, 0.8508875],
+      "median_speedup": 1.9476716
+    },
+    {
+      "implementation": "rust",
+      "case": "normal",
+      "release": "0.2.0",
+      "release_calls_per_batch": 127,
+      "source_calls_per_batch": 130,
+      "release_ms": [0.7979047, 0.8026433, 0.8060346, 0.8331173, 0.8136465, 0.7936913, 0.801074, 0.8077764, 0.8022315, 0.8295173],
+      "source_ms": [0.7749392, 0.7840192, 0.7797446, 0.7728169, 0.8074569, 0.7930969, 0.7798, 0.8117869, 0.78084, 0.7890977],
+      "median_speedup": 1.0273384
+    },
+    {
+      "implementation": "c",
+      "case": "splitter",
+      "release": "0.6.0",
+      "release_calls_per_batch": 22,
+      "source_calls_per_batch": 97,
+      "release_ms": [4.6556864, 4.8605727, 4.6067364, 4.7671591, 5.6156909, 4.6131273, 4.6532773, 4.6987, 4.7703727, 4.6461682],
+      "source_ms": [1.0389412, 0.9994113, 0.9911938, 1.0030124, 1.2213907, 1.0395649, 1.0015763, 1.0128268, 1.0254412, 0.9978784],
+      "median_speedup": 4.6468092
+    },
+    {
+      "implementation": "c",
+      "case": "normal",
+      "release": "0.6.0",
+      "release_calls_per_batch": 41,
+      "source_calls_per_batch": 147,
+      "release_ms": [2.3893512, 2.3846, 2.4163049, 2.354222, 2.3282098, 2.3779098, 2.3289317, 3.4448268, 2.4935317, 2.4177122],
+      "source_ms": [0.6900803, 0.6856483, 0.6981061, 0.6821333, 0.6808313, 0.6778721, 0.6764701, 0.7728238, 0.6734231, 0.6937156],
+      "median_speedup": 3.4701507
+    },
+    {
+      "implementation": "c",
+      "case": "absorbing",
+      "release": "0.6.0",
+      "release_calls_per_batch": 21,
+      "source_calls_per_batch": 22,
+      "release_ms": [4.8799857, 4.8956143, 4.9065571, 4.9560762, 4.9594333, 5.0649048, 5.317781, 5.0556143, 5.5110714, 4.9166238],
+      "source_ms": [4.6940636, 4.6872864, 4.6734409, 4.8401318, 5.1587773, 4.9284864, 5.3969318, 4.9079591, 6.5181909, 5.8160636],
+      "median_speedup": 1.0258172
+    },
+    {
+      "implementation": "python",
+      "case": "splitter",
+      "release": "0.6.0",
+      "release_calls_per_batch": 20,
+      "source_calls_per_batch": 72,
+      "release_ms": [5.14004, 5.07733, 5.14539, 5.068995, 5.157935, 5.399035, 5.07603, 5.113605, 5.18709, 5.163935],
+      "source_ms": [1.4368125, 1.4170681, 1.4287417, 1.4774125, 1.4115694, 1.3977125, 1.3960972, 1.4033986, 1.4367, 1.4071681],
+      "median_speedup": 3.6231456
+    },
+    {
+      "implementation": "python",
+      "case": "normal",
+      "release": "0.6.0",
+      "release_calls_per_batch": 36,
+      "source_calls_per_batch": 91,
+      "release_ms": [2.8218667, 2.8479722, 2.9545361, 2.7724806, 2.7664444, 2.8103667, 2.9307861, 2.7735972, 2.792725, 2.8001972],
+      "source_ms": [1.1044978, 1.128033, 1.1129813, 1.1167791, 1.1074692, 1.1304758, 1.1023242, 1.1118648, 1.1037637, 1.1169451],
+      "median_speedup": 2.5158693
+    },
+    {
+      "implementation": "python",
+      "case": "absorbing",
+      "release": "0.6.0",
+      "release_calls_per_batch": 19,
+      "source_calls_per_batch": 19,
+      "release_ms": [5.4565474, 5.4397526, 5.4881579, 5.4205263, 5.4912789, 5.3677947, 5.3085263, 5.4374421, 5.3768211, 5.3658789],
+      "source_ms": [5.2128947, 5.1921211, 5.2711737, 5.2730579, 5.3319, 5.3213789, 5.1479105, 5.2042579, 5.2147842, 5.1505737],
+      "median_speedup": 1.0361822
+    },
+    {
+      "implementation": "wasm",
+      "case": "splitter",
+      "release": "0.6.0",
+      "release_calls_per_batch": 21,
+      "source_calls_per_batch": 68,
+      "release_ms": [5.0589905, 5.0590381, 5.1794476, 5.1492952, 5.2358952, 5.1150333, 5.0578, 5.0359905, 5.5088667, 5.0046238],
+      "source_ms": [1.4464279, 1.4489088, 1.4358191, 1.4944441, 1.4918353, 1.4777676, 1.4813662, 1.5019044, 1.4885382, 1.4412824],
+      "median_speedup": 3.4819802
+    },
+    {
+      "implementation": "wasm",
+      "case": "normal",
+      "release": "0.6.0",
+      "release_calls_per_batch": 37,
+      "source_calls_per_batch": 90,
+      "release_ms": [2.7678892, 2.8218946, 2.8520162, 2.9292703, 2.9462703, 2.8909946, 2.8920892, 2.8680459, 2.819127, 2.8381919],
+      "source_ms": [1.1414956, 1.13976, 1.1536389, 1.1647644, 1.1668667, 1.1897289, 1.1560589, 1.1403456, 1.1381178, 1.13512],
+      "median_speedup": 2.4886767
+    },
+    {
+      "implementation": "wasm",
+      "case": "absorbing",
+      "release": "0.6.0",
+      "release_calls_per_batch": 18,
+      "source_calls_per_batch": 18,
+      "release_ms": [5.6050056, 5.4259944, 5.5345056, 5.5675333, 5.4755278, 5.5059444, 5.6348111, 5.4285778, 5.4384056, 5.6268778],
+      "source_ms": [5.2555111, 5.2595667, 5.4806611, 5.34515, 5.2609944, 5.41765, 5.3064111, 5.2790278, 5.2992778, 5.2571611],
+      "median_speedup": 1.0362105
+    },
+    {
+      "implementation": "js",
+      "case": "splitter",
+      "release": "0.6.0",
+      "release_calls_per_batch": 2,
+      "source_calls_per_batch": 2,
+      "release_ms": [85.67455, 83.7278, 82.475, 83.78015, 81.59435, 81.25735, 82.03075, 87.194, 84.9859, 123.7083],
+      "source_ms": [55.2894, 55.2404, 58.75185, 58.4389, 54.70635, 53.85175, 56.2111, 57.1976, 56.23335, 56.09305],
+      "median_speedup": 1.510108
+    },
+    {
+      "implementation": "js",
+      "case": "normal",
+      "release": "0.6.0",
+      "release_calls_per_batch": 3,
+      "source_calls_per_batch": 3,
+      "release_ms": [46.3258667, 48.7693, 44.6217667, 48.1953, 45.7091333, 47.5099333, 45.5353, 44.7526667, 44.2230667, 45.7694333],
+      "source_ms": [39.2968333, 35.6857, 36.0623, 33.6108, 34.9285333, 36.9763667, 36.1098, 33.0611, 33.5934667, 35.2562333],
+      "median_speedup": 1.3034207
+    },
+    {
+      "implementation": "js",
+      "case": "absorbing",
+      "release": "0.6.0",
+      "release_calls_per_batch": 2,
+      "source_calls_per_batch": 2,
+      "release_ms": [84.37765, 92.6781, 86.6166, 85.6919, 84.24575, 84.14425, 84.1591, 84.58835, 84.2844, 87.59315],
+      "source_ms": [58.7216, 61.2488, 61.65395, 63.78385, 57.1192, 57.26295, 57.8175, 57.5751, 58.4226, 59.04535],
+      "median_speedup": 1.462391
+    }
+  ]
+}

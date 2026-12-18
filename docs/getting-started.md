@@ -88,7 +88,7 @@ Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitude
 
 ## Turning on WebAssembly
 
-The JavaScript works on import. WebAssembly is opt-in: load the bytes, instantiate, and call the same names on the instance.
+Plain JavaScript shares the phase calculation between s and p on coherent spectra. The optional WebAssembly kernel can also process two wavelengths at once using SIMD128. Both expose the same calls.
 
 === "Node"
 
@@ -98,9 +98,10 @@ The JavaScript works on import. WebAssembly is opt-in: load the bytes, instantia
     import { instantiateTmmWasm } from 'tmmcore';
 
     const require = createRequire(import.meta.url);
-    const kernel = await instantiateTmmWasm(
-        readFileSync(require.resolve('tmmcore/tmm_kernel.wasm'))
-    );
+    const bytes = readFileSync(require.resolve('tmmcore/tmm_kernel.wasm'));
+    const kernel = await instantiateTmmWasm(WebAssembly.validate(bytes)
+        ? bytes
+        : readFileSync(require.resolve('tmmcore/tmm_kernel_scalar.wasm')));
 
     const { R, T, A } = kernel.rta(stack, 550);
     ```
@@ -116,11 +117,11 @@ The JavaScript works on import. WebAssembly is opt-in: load the bytes, instantia
     const { R } = ok ? getTmmWasm().rta(stack, 550) : rta(stack, 550);
     ```
 
-    Your bundler must serve `tmm_kernel.wasm` as a static asset.
+    Serve `tmm_kernel.wasm` as a static asset. If the browser lacks SIMD128, the example uses JavaScript. To use WebAssembly on those browsers, serve `tmm_kernel_scalar.wasm` and pass its URL instead.
 
 Instances are not shared between threads, since there is no shared memory. Each worker instantiates its own from the same bytes.
 
-On the instance, a `Spectrum` call crosses from JavaScript into WebAssembly per grid rather than per wavelength. That is where the speed is.
+Each `Spectrum` call transfers the whole grid to WebAssembly at once.
 
 ## Next
 

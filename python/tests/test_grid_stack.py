@@ -10,6 +10,63 @@ from tmmcore import _stack
 
 
 class GridStack(unittest.TestCase):
+    def assert_spectra(self, stack, wavelengths, angle, at=None):
+        both = tmmcore.rta_spectrum(stack, wavelengths, angle=angle)
+        angles = np.broadcast_to(angle, len(wavelengths))
+        for pol in ("s", "p"):
+            single = tmmcore.rta_spectrum_polarized(stack, wavelengths, angle=angle, pol=pol)
+            points = [tmmcore.rta(stack if at is None else at(i), lam, angle=angles[i], pol=pol)
+                      for i, lam in enumerate(wavelengths)]
+            for key in ("R", "T", "A"):
+                expected = np.array([point[key] for point in points])
+                self.assertTrue(np.all(np.isfinite(expected)), f"nonfinite scalar {key}{pol}")
+                for values in (single[key], both[key + pol]):
+                    np.testing.assert_array_equal(values.view(np.uint64), expected.view(np.uint64),
+                                                  err_msg=f"{key}{pol}, angles {angles}")
+
+    def test_transparent_spectra(self):
+        angles = [0, 45, 37, 61, 64, -0.0, -29, 55, 80]
+        incident = np.linspace(1.35, 1.32, len(angles))
+        substrate = np.linspace(1.54, 1.50, len(angles))
+        high = np.linspace(2.4, 2.3, len(angles))
+
+        def coating(i):
+            films = [{"n": high[i], "d": 60}, {"n": 1.46, "d": 95}, {"n": high[i], "d": 120}]
+            return {"incident": {"n": incident[i]}, "substrate": {"n": substrate[i]}, "layers": films}
+
+        # Cover every remainder for both two- and four-wavelength groups.
+        for count in (2, 3, 6, 7, 8, 9):
+            wavelengths = np.linspace(400, 800, count)
+            for angle in (0, 57, angles[:count]):
+                with self.subTest(count=count, angle=angle):
+                    self.assert_spectra(coating(slice(count)), wavelengths, angle, at=coating)
+
+    def test_clear_mirror_rescaling(self):
+        pair = [{"n": 2, "d": 68.75}, {"n": 1, "d": 137.5}]
+        mirror = {"incident": 1, "substrate": 1.5, "layers": pair * 360}
+        self.assert_spectra(mirror, [550, 690, 510, 611, 732], 0)
+
+    def test_critical_and_grazing_spectra(self):
+        wavelengths = [420, 500, 550, 630, 800]
+        angles = [28, 30.000000000000004, 30, 30.00000000000001, 65]
+        gap = {"incident": 2, "substrate": 2, "layers": [{"n": 1, "d": 120}]}
+        self.assert_spectra(gap, wavelengths, angles)
+        coated = {**gap, "substrate": 1, "layers": [{"n": 1.5, "d": 90}]}
+        self.assert_spectra(coated, wavelengths, angles)
+        air = {**gap, "incident": 1, "substrate": 1.5}
+        self.assert_spectra(air, wavelengths, [0, 89.9999999, 60, 90, 45])
+
+    def test_absorbing_spectra(self):
+        # Only some wavelengths need the opaque-layer correction and matrix rescaling.
+        losses = np.array([0, 1, 0, 0.7, 0.01])
+
+        for incident in (1, 1.5 + 0.01j):
+            def thick(i):
+                films = [{"n": 2, "k": losses[i], "d": 5000} for _ in range(6)]
+                return {"incident": incident, "substrate": 1.52 + 0.02j, "layers": films}
+
+            self.assert_spectra(thick(slice(None)), [420, 500, 550, 630, 800], [0, 20, 40, 61, 79], at=thick)
+
     def test_sampled_layers(self):
         samples = np.resize([1.5, 0.0, -0.0, -1.5, 1e-310, 1e308], 701)
         layers = [{"n": samples[::-1], "k": samples, "d": 20.0},

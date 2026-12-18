@@ -94,15 +94,12 @@ jobs:
           cl /c /W3 /WX /O2 src\c\*.c
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # The javascript job tests src/wasm/tmm_kernel.wasm as committed, and the
-  # module is built by hand. Build it again from src/c and fail when it differs
-  # from the committed file by a byte, so a change to the C committed without a
-  # rebuild fails here. Built on Windows, as the committed module is, since the
-  # comparison is byte for byte.
+  # Rebuild both WebAssembly modules on the same platform as the committed
+  # binaries. The comparison is byte for byte.
   wasm:
     runs-on: windows-latest
     env:
-      # The Emscripten release the committed module is built with, and the
+      # The Emscripten release the committed modules are built with, and the
       # emsdk tag that installs it. Another version can write other bytes from
       # the same C, so rebuilding the module with another version means
       # changing this pin in the same commit.
@@ -130,11 +127,11 @@ jobs:
           npm run build:wasm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: The committed module is the one src/c builds
+      - name: Both committed modules match the C sources
         shell: pwsh
         run: |
-          git diff --exit-code --stat -- src/wasm/tmm_kernel.wasm
+          git diff --exit-code --stat -- src/wasm/tmm_kernel.wasm src/wasm/tmm_kernel_scalar.wasm
           if ($LASTEXITCODE -ne 0) {
-            echo "::error::src/wasm/tmm_kernel.wasm is not what src/c builds. Run npm run build:wasm under Emscripten $env:EMSCRIPTEN_VERSION and commit the result."
+            echo "::error::Run npm run build:wasm under Emscripten $env:EMSCRIPTEN_VERSION and commit both modules."
             exit 1
           }

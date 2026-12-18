@@ -164,6 +164,17 @@ function checkPowerPoints(a, thetas, grid, point, ...mask) {
     });
 }
 
+// A caller can reuse the per-wavelength angle buffer for Rs. Decide whether
+// the second polarization needs a product before writing the first result.
+withArena(a => {
+    const theta = a.put([0, 0]);
+    const out = [theta, ...Array.from({ length: 5 }, () => a.out(2))];
+    kernel._tmm_rta_spectrum(a.put([500, 550]), 2, theta, 2, a.put([1, 0, 1, 0]),
+        a.put([1.5, 0, 1.5, 0]), a.put([2, 0, 2, 0]), a.put([80]), 1, ...out);
+    const values = out.map(ptr => a.read(ptr, 2));
+    same(values.slice(3).flat(), values.slice(0, 3).flat(), 'normal spectrum with reused angle buffer');
+});
+
 for (const thetas of [THETAS, [30]]) {
     withArena(a => {
         const coherent = powerGrid(a, thetas, kernel._tmm_rta_spectrum);

@@ -213,8 +213,10 @@ function layerAdmittance(nj, cosTheta_j, pol) {
 // material act as one layer of their summed thickness, so matrices of one
 // admittance compose by adding phases: M(a)·M(b) = M(a + b).
 function phaseMatrix(delta, eta) {
-    const cosD = ccos(delta);
-    const sinD = csin(delta);
+    return matrixFromTrig(ccos(delta), csin(delta), eta);
+}
+
+function matrixFromTrig(cosD, sinD, eta) {
     const iSinD_div_eta = cmul([0, -1], cdiv(sinD, eta));
     const iEta_sinD     = cmul([0, -1], cmul(eta, sinD));
     return [
@@ -296,7 +298,7 @@ function layerAbsorptance(R, T, eta0, r) {
 export {
     cadd, csub, cmul, cdiv, cabs2, cconj, csqrt, ccos, csin, creal, cimag, cscale,
     matmul, cmatvec, rescaleMatrix, incidence, snellCosTheta, incidentCosTheta,
-    layerPhase, layerLogScale, layerAdmittance, phaseMatrix, layerMatrix,
+    layerPhase, layerLogScale, layerAdmittance, phaseMatrix, matrixFromTrig, layerMatrix,
     atCriticalAngle, criticalGenerator, generatorMatrix, criticalMatrix,
     substrateVector, transmittedFlux, layerAbsorptance,
 };

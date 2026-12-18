@@ -4,8 +4,8 @@
  *
  * Both timed paths make the call a caller makes, rtaSpectrum, once per
  * spectrum: the whole wavelength grid, s and p together.
- *   js    the JavaScript module, which runs the one-wavelength kernel at each
- *         point of the grid
+ *   js    the JavaScript module, which shares the phase calculation between
+ *         s and p on coherent grids
  *   wasm  a WebAssembly instance, which runs the C kernel's
  *         tmm_rta_spectrum() once for the whole grid
  *

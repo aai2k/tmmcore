@@ -2,7 +2,23 @@
 
 How long does it take to calculate a spectrum in each language? The tables below give wall time in **milliseconds** for the same wavelength band in s and p. Lower is faster. All measurements are on CPU.
 
-We measured the **17 December 2026 source build** of tmmcore on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). The language tables use the [same source revision](https://github.com/aai2k/tmmcore/commit/2e5b994f6f3c6b55c200c2fefebe25d0bb113cea) for JavaScript, the Python wheel, C library, Rust crate and WebAssembly module. See [how to reproduce the measurements](#how-the-timing-was-done).
+We used Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). The beamsplitter timings compare the released packages with the **18 December 2026 source build**. The [single-stack](#speed-on-one-stack), batch and worker comparisons below use the [17 December build](https://github.com/aai2k/tmmcore/commit/2e5b994f6f3c6b55c200c2fefebe25d0bb113cea). See [how we timed those comparisons](#how-the-timing-was-done).
+
+## A 50:50 beamsplitter at 45°
+
+The [39-layer plate in TFStudio’s Coating Library](https://github.com/aai2k/TFStudio/blob/2b91e495c22010a84f63616b0c53d3cc215e6903/app/src/utils/coatingLibrary/builtin/beamsplittersAndPolarizers.ts#L279-L343) uses TiO₂, Al₂O₃ and MgF₂ on BK7. We calculated R, T and A for s and p at 1,001 wavelengths from 525 to 575 nm, with light incident from air. Each call used one thread.
+
+| Implementation | Release | Release (ms) | Source (ms) | Speedup |
+|---|---|---:|---:|---:|
+| Rust | 0.2.0 | 1.765 | 0.904 | 1.95× |
+| C | 0.6.0 | 4.677 | 1.008 | 4.65× |
+| Python | 0.6.0 | 5.143 | 1.414 | 3.62× |
+| WebAssembly | 0.6.0 | 5.087 | 1.480 | 3.48× |
+| JavaScript | 0.6.0 | 83.754 | 56.152 | 1.51× |
+
+The transparent films let the native kernels process four wavelengths together on this CPU. WebAssembly SIMD128 processes two. Plain JavaScript shares one phase calculation between s and p. The gain depends on the coating. Replacing TiO₂ with absorbing Ta₂O₅ in the same stack left the C and Python times within 5% of their previous values.
+
+We sampled the built-in indices before timing, kept the BK7 extinction coefficient and passed layers in incident-first order. We warmed each build and alternated the order over ten pairs of batches. Times are medians per spectrum. Speedup is the median of the ten paired ratios. The [individual measurements](https://github.com/aai2k/tmmcore/blob/main/benchmarks/results_splitter.json) also include the same stack at normal incidence.
 
 ## Speed on one stack
 
@@ -164,11 +180,11 @@ Byrnes' `tmm` also gives ellipsometric $\Psi$ and $\Delta$, the absorption in ea
 
 ## How the timing was done
 
-- **Builds.** Node 24.18.0, Rust 1.100.0 in release mode, Emscripten 5.0.7, CPython 3.14.6 with NumPy 2.5.1, and MSVC 14.51 for the library shared by Python and C. All tmmcore columns use the local source.
+- **Builds.** Node 24.18.0, Rust 1.100.0 in release mode, Emscripten 5.0.7, CPython 3.14.6, and MSVC 14.51 for the library shared by Python and C. We used NumPy 2.4.6 for the beamsplitter and 2.5.1 for the 17 December measurements.
 - **Other packages.** Byrnes’ `tmm` 0.2.0, `tmm_faster` 0.1.3, `tmm_fast` 0.2.1 with PyTorch 2.13.0 CPU and `tmmax` 1.1.4 with JAX 0.11.0.
 - **Inputs.** Each driver reads the same precomputed wavelength and index arrays. `tmmax` takes material names, so we use alternating TiO₂ and SiO₂ at the matching layer counts, thicknesses and wavelengths. This includes interpolation, and its seven-layer case contains no silver. JAX uses its default precision. The driver waits for both polarizations to finish.
 - **Calls.** JavaScript and WebAssembly run `rtaSpectrum`, Python and Rust run `rta_spectrum`, and C runs `tmm_rta_spectrum` with preallocated output buffers. Input objects are built before timing. Each public call includes its normal input conversion and output handling. Byrnes’ `coh_tmm` also returns amplitudes and fields.
 - **Threads.** `TMMBENCH_THREADS=1` limits `tmm_faster` and PyTorch to one thread. With default settings PyTorch reported eight threads. On the 40-layer, 701-point case, `tmm_faster` used 13.2 seconds of CPU time per second of wall time. This ratio estimates concurrent work.
-- **Timing.** We ran the drivers in sequence and kept the fastest elapsed time after warm-up. Each single-stack case runs at least three times and for at least one second. Each batch runs at least twice and for at least half a second, except the slower Byrnes batches, timed once. The worker experiment uses medians as described above. System load affects the absolute times.
+- **Timing for the 17 December build.** We ran the drivers in sequence and kept the fastest elapsed time after warm-up. Each single-stack case runs at least three times and for at least one second. Each batch runs at least twice and for at least half a second, except the slower Byrnes batches, timed once. The worker experiment uses medians as described above. System load affects the absolute times.
 
 The [benchmark instructions](https://github.com/aai2k/tmmcore/blob/main/benchmarks/README.md#timing-tier) give the commands and the [benchmark directory](https://github.com/aai2k/tmmcore/tree/main/benchmarks) contains the raw measurements.

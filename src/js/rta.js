@@ -6,7 +6,7 @@
 import {
     cadd, csub, cmul, cdiv, cabs2, creal, matmul, cmatvec, rescaleMatrix, incidence, snellCosTheta,
     incidentCosTheta, layerLogScale, layerAdmittance, layerMatrix, substrateVector, transmittedFlux,
-    layerAbsorptance,
+    layerAbsorptance, layerPhase, matrixFromTrig, atCriticalAngle,
 } from './primitives.js';
 import { checkLayerKeys, thetaAt, layersAt } from './stack.js';
 import { mixedPower } from './incoherent.js';
@@ -80,6 +80,10 @@ function coherentBlock({ lambda_nm, pol, n0, sinTheta0, cosTheta0 }, incident, n
         logScale += layerLogScale(n, d, lambda_nm, cosThetaJ) + rescaleMatrix(M);
     }
 
+    return finish(M, logScale, eta0, substrate);
+}
+
+function finish(M, logScale, eta0, substrate) {
     // [B, C]^T = M × substrate
     const [B, C] = cmatvec(M, substrate);
 
@@ -100,16 +104,89 @@ function coherentBlock({ lambda_nm, pol, n0, sinTheta0, cosTheta0 }, incident, n
 
 // ── Over a wavelength grid ───────────────────────────────────────────────────
 
-const stackAt = (grid, i) => ({
-    n0: grid.n0List[i], ns: grid.nsList[i], layers: layersAt(grid, i), incoherent: grid.incoherent,
-});
+// Macleod, 5th ed., p. 36, Eq. 2.96. For a propagating wave in a transparent
+// film, retain the order of cdiv and both roots of csqrt for point-call rounding.
+// Leave the grazing correction and evanescent waves to snellCosTheta.
+function layerCosines(n0, sinTheta0, cosTheta0) {
+    const transverse = n0[0] * sinTheta0[0];
+    const nr2 = n0[0] * n0[0];
+    const nc = n0[0] * cosTheta0[0];
+    const room = nr2 - 2 * (nc * nc);
+    return n => {
+        const n2 = n[0] * n[0];
+        if (n[1] === 0 && Math.abs(n2 - nr2) >= room) {
+            const sin = transverse * n[0] / n2;
+            const x = 1 - sin * sin;
+            if (x > 0) return [Math.sqrt(Math.sqrt(x * x)), 0];
+        }
+        return snellCosTheta(n0, sinTheta0, n, cosTheta0);
+    };
+}
+
+function product(pol) {
+    return { pol, M: [[[1, 0], [0, 0]], [[0, 0], [1, 0]]], logScale: 0 };
+}
+
+// The two polarizations share the phase thickness but have different
+// admittances (Macleod, 5th ed., pp. 337-339, Eqs. 9.2, 9.5).
+function appendLayer(products, n, d, lambda, cosTheta) {
+    if (atCriticalAngle(cosTheta)) {
+        for (const side of products) {
+            side.M = matmul(side.M, layerMatrix(n, d, lambda, cosTheta, side.pol));
+            side.logScale += rescaleMatrix(side.M);
+        }
+        return;
+    }
+    const { delta, excess } = layerPhase(n, d, lambda, cosTheta);
+    const cos = Math.cos(delta[0]), sin = Math.sin(delta[0]);
+    const ch = delta[1] === 0 ? 1 : Math.cosh(delta[1]);
+    const sh = delta[1] === 0 ? delta[1] : Math.sinh(delta[1]);
+    const cosD = [cos * ch, -sin * sh], sinD = [sin * ch, cos * sh];
+    for (const side of products) {
+        const eta = layerAdmittance(n, cosTheta, side.pol);
+        side.M = matmul(side.M, matrixFromTrig(cosD, sinD, eta));
+        side.logScale += excess + rescaleMatrix(side.M);
+    }
+}
+
+function scalarPoint(grid, i, theta, pol) {
+    const stack = {
+        n0: grid.n0List[i], ns: grid.nsList[i], layers: layersAt(grid, i), incoherent: grid.incoherent,
+    };
+    const first = rtaKernel(grid.lambdas[i], theta, pol ?? 's', stack);
+    return [first, pol || theta === 0 ? first : rtaKernel(grid.lambdas[i], theta, 'p', stack)];
+}
+
+function spectrumPoint(grid, i, pol) {
+    const theta = thetaAt(grid.theta_deg, i);
+    if (grid.incoherent) return scalarPoint(grid, i, theta, pol);
+    const n0 = grid.n0List[i], ns = grid.nsList[i];
+    const { sinTheta0, cosTheta0 } = incidence(theta);
+    const cosine = layerCosines(n0, sinTheta0, cosTheta0);
+    const products = [product(pol ?? 's')];
+    // At zero incidence both admittances are n (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7).
+    if (!pol && theta !== 0) products.push(product('p'));
+    for (let k = 0; k < grid.thick.length; k++) {
+        const d = grid.thick[k];
+        if (!(d > 0)) continue;
+        const n = grid.layerNK[k][i];
+        const cosTheta = cosine(n);
+        appendLayer(products, n, d, grid.lambdas[i], cosTheta);
+    }
+    const cosIncident = incidentCosTheta(n0, sinTheta0, cosTheta0);
+    const cosExit = snellCosTheta(n0, sinTheta0, ns, cosTheta0);
+    const result = side => powers(finish(side.M, side.logScale,
+        layerAdmittance(n0, cosIncident, side.pol), substrateVector(ns, cosExit, side.pol)));
+    const one = result(products[0]);
+    return [one, products.length === 2 ? result(products[1]) : one];
+}
 
 /** R, T and A for one polarization, with one solve per wavelength. */
 export function rtaSpectrumPolarizedKernel(grid, pol) {
     const nLam = grid.lambdas.length;
     const R = new Float64Array(nLam), T = new Float64Array(nLam), A = new Float64Array(nLam);
     for (let i = 0; i < nLam; i++) {
-        const point = rtaKernel(grid.lambdas[i], thetaAt(grid.theta_deg, i), pol, stackAt(grid, i));
+        const [point] = spectrumPoint(grid, i, pol);
         R[i] = point.R; T[i] = point.T; A[i] = point.A;
     }
     return { R, T, A };
@@ -121,11 +198,7 @@ export function rtaSpectrumKernel(grid) {
     const out = {};
     for (const key of ['Rs', 'Ts', 'As', 'Rp', 'Tp', 'Ap']) out[key] = new Float64Array(nLam);
     for (let i = 0; i < nLam; i++) {
-        const theta = thetaAt(grid.theta_deg, i);
-        const stack = stackAt(grid, i);
-        const s = rtaKernel(grid.lambdas[i], theta, 's', stack);
-        // At zero incidence both admittances are n (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7).
-        const p = theta === 0 ? s : rtaKernel(grid.lambdas[i], theta, 'p', stack);
+        const [s, p] = spectrumPoint(grid, i);
         out.Rs[i] = s.R; out.Ts[i] = s.T; out.As[i] = s.A;
         out.Rp[i] = p.R; out.Tp[i] = p.T; out.Ap[i] = p.A;
     }

@@ -38,6 +38,10 @@ Pass the incident medium and substrate separately, each as two doubles `n, k` wi
 
 `tmm_rta_spectrum` takes `nLam` wavelengths and returns both polarizations. For a coherent band in just s or p, use [`tmm_rta_spectrum_polarized`](api.md#rtaspectrumpolarized). Supply one angle with `nTheta = 1`, or one per wavelength with `nTheta = nLam`.
 
+On x86-64, a coherent spectrum processes four wavelengths at a time with AVX2 or two with SSE2. The library checks for AVX2 at runtime. Compile for the oldest CPU you support. There is no need to enable AVX2 for the whole program.
+
+The vector calculation starts at the incident side and continues through transparent films with propagating waves. If a film absorbs, needs a grazing or critical-angle calculation, or requires matrix rescaling, the group finishes with the general calculation. Mixed stacks and targets without a vector implementation use the scalar calculation throughout.
+
 - Give `n0arr` and `nsarr` one `[n, k]` pair per wavelength, even for a constant index.
 - In `matNK`, put all the pairs for the first layer together, then all those for the second, and so on. In this flat, row-major array, layer `j` at wavelength `i` starts at `2 * (j * nLam + i)`.
 - Put the `N` thicknesses in `thick`. For both polarizations, allocate `nLam` doubles per output for `Rs`, `Ts`, `As`, `Rp`, `Tp` and `Ap`. The single-polarization call needs only `R`, `T` and `A`.
