@@ -64,9 +64,9 @@ All six output arrays matched the serial Python results byte for byte. See the [
 
 The [39-layer plate in TFStudio’s Coating Library](https://github.com/aai2k/TFStudio/blob/2b91e495c22010a84f63616b0c53d3cc215e6903/app/src/utils/coatingLibrary/builtin/beamsplittersAndPolarizers.ts#L279-L343) uses TiO₂, Al₂O₃ and MgF₂ on BK7. We calculated R, T and A for s and p at 1,001 wavelengths from 525 to 575 nm, with light incident from air. The release comparison uses one thread per call.
 
-### Speedup over the released packages
+### Speedup over 0.6.0 and Rust 0.2.0
 
-Each pair shows **release / source** in milliseconds. The TiO₂ column uses the original design. The Ta₂O₅ column replaces TiO₂ with absorbing Ta₂O₅ and keeps all thicknesses fixed.
+Each pair shows **previous release / new build** in milliseconds. The TiO₂ column uses the original design. The Ta₂O₅ column replaces TiO₂ with absorbing Ta₂O₅ and keeps all thicknesses fixed.
 
 <!-- plate-release -->
 

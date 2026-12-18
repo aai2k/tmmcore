@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## JavaScript and Python 0.6.1, Rust 0.2.1
 
 - Calculate reflection Ψ and Δ at one wavelength or across a spectrum in JavaScript, WebAssembly, Python, Rust and C. The [ellipsometry Jacobians](docs/api.md#ellipsometry) return the angles and their analytic thickness derivatives in one call.
 - Reuse the materials and wavelength grid across [thickness trials](docs/api.md#trying-different-thicknesses) with prepared R, T and A spectra.

@@ -98,7 +98,7 @@ Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitude
 
 Plain JavaScript shares the phase calculation between s and p on coherent spectra. Each WebAssembly kernel offers the same calls and takes a whole wavelength grid in one call.
 
-Serve the WebAssembly files from the same package version as the JavaScript. If a browser still has the 0.6.0 kernel cached, ordinary calls continue to use WebAssembly and prepared spectra run in JavaScript until the cache refreshes.
+Serve the WebAssembly files from the same package version as the JavaScript. If a browser still has the 0.6.0 kernel cached, ordinary R, T and A calls continue to use WebAssembly. Prepared spectra and ellipsometry run in JavaScript until the cache refreshes.
 
 - `tmm_kernel.wasm` works on engines without SIMD. Existing code can keep loading this file.
 - `tmm_kernel_simd.wasm` requires SIMD128. It can process two wavelengths together in transparent and absorbing films.
