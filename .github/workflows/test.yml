@@ -26,6 +26,12 @@ jobs:
       - name: JavaScript against WebAssembly
         run: npm test
 
+      - name: Load the default WebAssembly kernel without SIMD
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          node --no-enable-sse4-1 tests/polarized.mjs
+          node --no-enable-sse4-1 tests/kernel_exports.mjs
+
       - name: Against an independent implementation
         run: npm run compare
 
@@ -130,7 +136,7 @@ jobs:
       - name: Both committed modules match the C sources
         shell: pwsh
         run: |
-          git diff --exit-code --stat -- src/wasm/tmm_kernel.wasm src/wasm/tmm_kernel_scalar.wasm
+          git diff --exit-code --stat -- src/wasm/tmm_kernel.wasm src/wasm/tmm_kernel_simd.wasm
           if ($LASTEXITCODE -ne 0) {
             echo "::error::Run npm run build:wasm under Emscripten $env:EMSCRIPTEN_VERSION and commit both modules."
             exit 1

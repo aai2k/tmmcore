@@ -1,7 +1,7 @@
 /** A coherent spectrum for one polarization agrees bit for bit with both existing calls. */
 import assert from 'node:assert/strict';
 import * as js from '../src/js/index.js';
-import { ANGLES, GRID_STACK, LAMBDAS, loadKernel, pointStack, sameBits } from './design.mjs';
+import { ANGLES, GRID_STACK, LAMBDAS, hasSimd, loadKernel, pointStack, sameBits } from './design.mjs';
 
 const bare = { incident: 1, substrate: 1.5, layers: [] };
 const wavelengths = Float64Array.from(LAMBDAS);
@@ -97,5 +97,5 @@ function check(api, name) {
 }
 
 check(js, 'JavaScript');
-check(await loadKernel(), 'WebAssembly');
-check(await loadKernel('tmm_kernel_scalar.wasm'), 'scalar WebAssembly');
+check(await loadKernel(), 'scalar WebAssembly');
+if (hasSimd) check(await loadKernel('tmm_kernel_simd.wasm'), 'SIMD WebAssembly');

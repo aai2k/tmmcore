@@ -1260,16 +1260,16 @@ The [C guide](c.md) covers compiling, linking, array layouts and memory ownershi
 
 ## WebAssembly
 
-WebAssembly exposes the same stack calculations and jet arithmetic as JavaScript. [The JavaScript guide](getting-started.md#turning-on-webassembly) shows how to load it in Node and in a browser.
+WebAssembly exposes the same stack calculations and jet arithmetic as JavaScript. Pass the bytes of `tmm_kernel.wasm` for the scalar kernel or `tmm_kernel_simd.wasm` for engines with SIMD128. [The JavaScript guide](getting-started.md#turning-on-webassembly) shows how to select a kernel in Node and in a browser.
 
 ```js
 import { instantiateTmmWasm } from 'tmmcore';
 
-const wasm = await instantiateTmmWasm(bytes);   // bytes: the contents of tmm_kernel.wasm
+const wasm = await instantiateTmmWasm(bytes);
 const { R } = wasm.rtaSpectrum(stack, wavelengths);
 ```
 
-The grid calls are where the speed is: they cross from JavaScript into WebAssembly per grid, not per wavelength. The loader is also its own entry point, `tmmcore/wasm`, for code that needs only the WebAssembly side.
+Each grid call transfers all wavelengths to WebAssembly at once. The loader is also available on its own at `tmmcore/wasm`.
 
 An instance is not shared between threads, since there is no shared memory. Each worker instantiates its own from the same bytes.
 

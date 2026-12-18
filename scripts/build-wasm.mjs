@@ -29,8 +29,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODULES = [
-    { file: 'tmm_kernel.wasm', flags: ['-msimd128'], features: ['--enable-simd'] },
-    { file: 'tmm_kernel_scalar.wasm', flags: [], features: [] },
+    { file: 'tmm_kernel.wasm', flags: [], features: [] },
+    { file: 'tmm_kernel_simd.wasm', flags: ['-msimd128'], features: ['--enable-simd'] },
 ];
 const WINDOWS = process.platform === 'win32';
 

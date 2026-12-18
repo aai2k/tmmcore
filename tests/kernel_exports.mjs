@@ -21,20 +21,11 @@
  *   node tests/kernel_exports.mjs
  */
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { omegaFromLambdaNm } from '../src/js/phase.js';
 import * as J from '../src/js/jet.js';
-import { instantiateTmmWasm } from '../src/wasm/index.js';
+import { hasSimd, loadKernel } from './design.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WASM = join(HERE, '..', 'src', 'wasm', 'tmm_kernel.wasm');
-if (!existsSync(WASM)) {
-    console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
-    process.exit(0);
-}
-const kernel = await instantiateTmmWasm(readFileSync(WASM));
+const kernel = await loadKernel(hasSimd ? 'tmm_kernel_simd.wasm' : 'tmm_kernel.wasm');
 
 // Round-off allowed for the jet exports that call into the math library,
 // relative to the largest coefficient of the jet.

@@ -7,19 +7,22 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { omegaFromLambdaNm } from '../src/js/phase.js';
 import * as J from '../src/js/jet.js';
 import { instantiateTmmWasm } from '../src/wasm/index.js';
 
-/** An instance of the built kernel; exits the test with SKIP when it is not built. */
+// A module declaring a function type that returns v128. Probe independently
+// so that an invalid SIMD build fails the tests on a supported engine.
+export const hasSimd = WebAssembly.validate(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123));
+
+/** Resolve the same package exports as Node callers. */
 export async function loadKernel(file = 'tmm_kernel.wasm') {
-    const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'wasm', file);
-    if (file === 'tmm_kernel.wasm' && !existsSync(path)) {
-        console.log(`SKIP : src/wasm/${file} not built. Build it with: npm run build:wasm`);
+    if (!existsSync(new URL('../src/wasm/tmm_kernel.wasm', import.meta.url))) {
+        console.log('SKIP : src/wasm/tmm_kernel.wasm not built. Build it with: npm run build:wasm');
         process.exit(0);
     }
+    const path = createRequire(import.meta.url).resolve(`tmmcore/${file}`);
     return instantiateTmmWasm(readFileSync(path));
 }
 

@@ -84,9 +84,8 @@ if (-not (Get-Command emcc -ErrorAction SilentlyContinue)) {
         Write-Error @"
 emcc (Emscripten) not found. The WASM TMM kernel needs it to (re)build.
 
-A prebuilt src/wasm/tmm_kernel.wasm is committed to the repo, so the desktop
-build (npm run dist) will STILL succeed without emcc -- it just reuses that
-artifact. Only run this when you actually changed the C in src/c.
+Both WebAssembly modules come prebuilt in src/wasm. Rebuild them after
+changing the C sources in src/c.
 
 To build the kernel here, do ONE of:
   * install emsdk and re-run with auto-detect:
@@ -109,6 +108,8 @@ if ($LASTEXITCODE -ne 0) { Write-Error "build-wasm failed with exit code $LASTEX
 
 node tests/equivalence.mjs
 if ($LASTEXITCODE -ne 0) { Write-Error "equivalence tests failed with exit code $LASTEXITCODE."; exit 1 }
+node tests/polarized.mjs
+if ($LASTEXITCODE -ne 0) { Write-Error "polarized tests failed with exit code $LASTEXITCODE."; exit 1 }
 node tests/growing_equivalence.mjs
 if ($LASTEXITCODE -ne 0) { Write-Error "growing_equivalence tests failed with exit code $LASTEXITCODE."; exit 1 }
 node tests/growing_eval_equivalence.mjs

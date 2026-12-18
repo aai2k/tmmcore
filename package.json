@@ -12,7 +12,7 @@
     "./taylorJet.js": "./src/js/jet.js",
     "./tmmWasm.js": "./src/wasm/index.js",
     "./tmm_kernel.wasm": "./src/wasm/tmm_kernel.wasm",
-    "./tmm_kernel_scalar.wasm": "./src/wasm/tmm_kernel_scalar.wasm",
+    "./tmm_kernel_simd.wasm": "./src/wasm/tmm_kernel_simd.wasm",
     "./tmm_kernel.c": "./src/c/tmm_kernel.c",
     "./package.json": "./package.json"
   },

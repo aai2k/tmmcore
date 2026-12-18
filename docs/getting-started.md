@@ -10,7 +10,7 @@ title: JavaScript and WebAssembly guide
 npm install tmmcore
 ```
 
-The module works on import in Node and in a browser bundle. The optional [WebAssembly kernel](#turning-on-webassembly) ships prebuilt.
+The module works on import in Node and in a browser bundle. Both optional [WebAssembly kernels](#turning-on-webassembly) ship prebuilt.
 
 For code using the 0.4 names, see the [0.6 migration table](api.md#the-names-of-04). The four [coefficient helpers](api.md#coefficient-jets) remain available.
 
@@ -88,9 +88,14 @@ Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitude
 
 ## Turning on WebAssembly
 
-Plain JavaScript shares the phase calculation between s and p on coherent spectra. The optional WebAssembly kernel can also process two wavelengths at once using SIMD128. Both expose the same calls.
+Plain JavaScript shares the phase calculation between s and p on coherent spectra. Each WebAssembly kernel offers the same calls and takes a whole wavelength grid in one call.
+
+- `tmm_kernel.wasm` works on engines without SIMD. Existing code can keep loading this file.
+- `tmm_kernel_simd.wasm` requires SIMD128. It can process two wavelengths together in transparent films.
 
 === "Node"
+
+    To use SIMD when available, check the module before instantiating it.
 
     ```js
     import { readFileSync } from 'node:fs';
@@ -98,30 +103,29 @@ Plain JavaScript shares the phase calculation between s and p on coherent spectr
     import { instantiateTmmWasm } from 'tmmcore';
 
     const require = createRequire(import.meta.url);
-    const bytes = readFileSync(require.resolve('tmmcore/tmm_kernel.wasm'));
-    const kernel = await instantiateTmmWasm(WebAssembly.validate(bytes)
-        ? bytes
-        : readFileSync(require.resolve('tmmcore/tmm_kernel_scalar.wasm')));
+    const simd = readFileSync(require.resolve('tmmcore/tmm_kernel_simd.wasm'));
+    const kernel = await instantiateTmmWasm(WebAssembly.validate(simd)
+        ? simd
+        : readFileSync(require.resolve('tmmcore/tmm_kernel.wasm')));
 
-    const { R, T, A } = kernel.rta(stack, 550);
+    const { R, T, A } = kernel.rtaSpectrum(stack, wavelengths);
     ```
 
 === "Browser"
 
+    Serve the SIMD module as a static asset. This example falls back to JavaScript if the browser lacks SIMD128 or the file fails to load.
+
     ```js
-    import { initTmmWasmFromUrl, getTmmWasm, rta } from 'tmmcore';
+    import { initTmmWasmFromUrl, getTmmWasm, rtaSpectrum } from 'tmmcore';
 
-    // Resolves false, without throwing, if the file is missing or fails to load.
-    const ok = await initTmmWasmFromUrl('/tmm_kernel.wasm');
-
-    const { R } = ok ? getTmmWasm().rta(stack, 550) : rta(stack, 550);
+    const ok = await initTmmWasmFromUrl('/tmm_kernel_simd.wasm');
+    const { R } = ok ? getTmmWasm().rtaSpectrum(stack, wavelengths)
+                     : rtaSpectrum(stack, wavelengths);
     ```
 
-    Serve `tmm_kernel.wasm` as a static asset. If the browser lacks SIMD128, the example uses JavaScript. To use WebAssembly on those browsers, serve `tmm_kernel_scalar.wasm` and pass its URL instead.
+    To use WebAssembly on browsers without SIMD128, serve `tmm_kernel.wasm` and pass its URL instead. Choose the URL before calling `initTmmWasmFromUrl`. It caches the first promise even if loading fails.
 
 Instances are not shared between threads, since there is no shared memory. Each worker instantiates its own from the same bytes.
-
-Each `Spectrum` call transfers the whole grid to WebAssembly at once.
 
 ## Next
 

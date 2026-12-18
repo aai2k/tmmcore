@@ -28,7 +28,9 @@ The kernel is available in JavaScript, WebAssembly, Python, Rust and C. For a pl
 npm install tmmcore
 ```
 
-The package includes prebuilt [WebAssembly kernels](https://aai2k.github.io/tmmcore/getting-started/#turning-on-webassembly) with and without SIMD. For Python, install with `pip install tmmcore` or see the [Python guide](https://aai2k.github.io/tmmcore/python/).
+The package includes two prebuilt [WebAssembly kernels](https://aai2k.github.io/tmmcore/getting-started/#turning-on-webassembly). `tmm_kernel.wasm` works without SIMD. Choose `tmm_kernel_simd.wasm` for faster spectra on engines with SIMD128.
+
+For Python, install with `pip install tmmcore` or see the [Python guide](https://aai2k.github.io/tmmcore/python/).
 
 For Rust, `cargo add tmmcore`. See the [crate README](https://github.com/aai2k/tmmcore/blob/main/rust/README.md) and [Rust documentation on docs.rs](https://docs.rs/tmmcore).
 
