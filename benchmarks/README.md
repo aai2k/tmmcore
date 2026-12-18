@@ -81,7 +81,11 @@ Run the drivers in one session. Report the date, platform, compiler and package 
 
 In the four standard stacks the first film has `k = 0.0005`. For a transparent coating, run `bench_splitter.py`. The [TFStudio plate](https://github.com/aai2k/TFStudio/blob/2b91e495c22010a84f63616b0c53d3cc215e6903/app/src/utils/coatingLibrary/builtin/beamsplittersAndPolarizers.ts#L279-L343) and its sampled indices are in `splitter.json`. The layers are [material, thickness in nm] pairs, starting on the incident side. The wavelength array is in nm. For each material, a scalar applies to all wavelengths. The Ta₂O₅ samples are for the absorbing control in `results_splitter.json`.
 
-The script times tmmcore and both thread settings of tmm_faster in separate processes, in forward and reverse order. Each process warms the call, chooses a repeat count with Python's `timeit`, then times five batches. It checks R and T for both polarizations to within 1e-12 after timing. This comparison uses the median of ten times per spectrum. The other timing drivers above report the fastest time.
+`bench_splitter.py` times all eight normal-incidence spectra, the 21- and 40-layer stacks at 45° with 701 wavelengths, and the plate. The full comparison needs at least eight logical CPUs and a local wheel built with native threads. It checks the number of ranges used by the C call. For a manually built POSIX library use `-DTMM_USE_PTHREADS -pthread`.
+
+The script launches a process per library and thread count, first in forward and then reverse order. It runs both Python packages at 1, 4 and 8 threads and also runs `tmm_faster` with `OMP_NUM_THREADS` unset. A third set of measurements calls the wheel's C function through ctypes with prepared arrays and reusable output buffers. Each process records the first call per case, then times five warm batches. Only the first case per process includes initial worker startup. The first run starts with 4 × 71 and the second with 40 × 701.
+
+The comparison reports the median of ten batch averages in milliseconds per spectrum. The script compares both polarizations against serial tmmcore, checking all six tmmcore arrays byte for byte and `tmm_faster` R and T to within 1e-12. The other timing drivers above report the fastest time.
 
 ### Threading
 
@@ -103,7 +107,7 @@ To run the Python worker benchmark with the checkout's native library, install `
 | `bench_fast.py` | `tmm_faster` / tmmcore wheel / `tmm_fast` / `tmmax`, single and batch |
 | `bench_js.mjs` | tmmcore JS and WASM, single stack, plus agreement check |
 | `bench_js_batch.mjs` | tmmcore JS and WASM, 128-stack batch |
-| `bench_splitter.py` | Python tmmcore and tmm_faster on the 39-layer plate at 45° |
+| `bench_splitter.py` | Threads for one spectrum in C and Python, including the 39-layer plate at 45° |
 | `bench_c.c` | The tmmcore wheel's library timed from C, single stack and batch |
 | `bench_c.py` | Builds and runs `bench_c.c`, checks its outputs against the wheel, writes `results_c.json` |
 | `bench_rust.py` and `rust/main.rs` | Time the local Rust crate in release mode. `--check` runs only the reference checks and warm-up. |

@@ -248,7 +248,9 @@ R, T and A over a wavelength grid, s and p in one pass.
 
 === "Python"
 
-    `rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg")`
+    `rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg", threads=1)`
+
+    The optional [`threads` keyword](python.md#threads-for-one-spectrum) limits native workers for this spectrum, including the caller. It takes a positive integer and also works on `rta_spectrum_polarized` and `rta_spectrum_mixed`.
 
     ```python
     spectrum = tmmcore.rta_spectrum(stack, wavelengths, angle=45)   # spectrum["Rs"], spectrum["Rp"]
@@ -266,6 +268,20 @@ R, T and A over a wavelength grid, s and p in one pass.
     ```
 
     It takes no `pol` and writes s and p, `nLam` values to each output.
+
+    Native builds also offer a [threaded call](c.md#threads-for-one-spectrum).
+
+    ```c
+    int tmm_rta_spectrum_threaded(const double *lambdas, int nLam,
+                                  const double *theta_deg, int nTheta, int pol,
+                                  const double *n0arr, const double *nsarr,
+                                  const double *matNK, const double *thick, int N,
+                                  const double *incoherent, int threads,
+                                  double *outR, double *outT, double *outA,
+                                  double *outRp, double *outTp, double *outAp);
+    ```
+
+    Pass `pol = -1` for s followed by p. For s alone (`0`) or p alone (`1`), use the first three outputs and pass `NULL` for the last three. Use `NULL` for a coherent stack or pass the [layer mask](#incoherent-layers). Each output needs its own buffer, separate from the inputs. The return value counts wavelength ranges. An invalid thread limit, polarization or mask, or failure to allocate scratch space, gives 0 and fills the requested outputs with NaN.
 
 === "Rust"
 

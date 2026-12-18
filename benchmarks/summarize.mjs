@@ -9,7 +9,8 @@ const read = name => JSON.parse(readFileSync(new URL(`./results_${name}.json`, i
 const py = read('py'), js = read('js'), jsBatch = read('js_batch');
 const native = read('c'), rust = read('rust');
 const pinned = read('fast_t1'), defaults = read('fast');
-const plate = read('splitter_python');
+const threaded = read('splitter_python');
+const plate = read('splitter');
 
 function row(data, name) {
     const result = data.results.find(r => r.name === name);
@@ -34,21 +35,63 @@ function label(r) {
     return `${layers} × ${r.nLam}`;
 }
 
-function plateTable() {
-    const groups = [
-        ['tmmcore', 'one', 'tmmcore'],
-        ['tmm_faster', 'one', 'tmm_faster_one'],
-        ['tmm_faster', 'default', 'tmm_faster_default'],
-    ];
-    const rows = groups.map(([library, threads, key]) => {
-        const runs = plate.results[key];
-        const ms = runs.flatMap(run => run.ms).sort((a, b) => a - b);
-        if (ms.length !== 10 || !ms.every(t => Number.isFinite(t) && t > 0) ||
-            !runs.every(run => run.max_abs_error <= 1e-12)) throw new Error(`Invalid plate result for ${key}`);
-        const cpu = runs.map(run => run.cpu_over_wall.toFixed(1)).join(' / ');
-        return [library, threads, ((ms[4] + ms[5]) / 2).toFixed(3), cpu];
+function threadMedian(key, name) {
+    const runs = threaded.results[key].map(run => run[name]);
+    const ms = runs.flatMap(run => run.ms).sort((a, b) => a - b);
+    if (runs.length !== 2 || ms.length !== 10 || !ms.every(t => Number.isFinite(t) && t > 0)) {
+        throw new Error(`Invalid spectrum timing for ${key}, ${name}`);
+    }
+    if (key.startsWith('tmm_faster') && !runs.every(run => run.max_abs_error <= 1e-12)) {
+        throw new Error(`R or T differs for ${key}, ${name}`);
+    }
+    if (key.startsWith('native_') && !runs.every(run => key === 'native_' + run.ranges)) {
+        throw new Error(`Unexpected number of ranges for ${key}, ${name}`);
+    }
+    return ((ms[4] + ms[5]) / 2).toFixed(3);
+}
+
+function threadTables(cases) {
+    const grids = cases.map(r => [label(r), '0°', r.name]);
+    for (const r of cases.filter(r => r.nLam === 701 && r.nLayers >= 21)) {
+        grids.push([label(r), '45°', r.name + '/45']);
+    }
+    grids.push(['39 × 1001', '45°', 'plate39/g1001/45']);
+    const python = grids.map(([grid, angle, name]) => {
+        const pair = n => threadMedian('tmmcore_' + n, name) + ' / ' + threadMedian('tmm_faster_' + n, name);
+        return [grid, angle, pair(1), pair(4), pair(8), threadMedian('tmm_faster_default', name)];
     });
-    return table(['Python package', 'Threads', 'Median (ms)', 'CPU time / wall time, runs 1 and 2'], rows);
+    const packed = grids.map(([grid, angle, name]) =>
+        [grid, angle, ...[1, 4, 8].map(n => threadMedian('native_' + n, name))]);
+    const headings = ['Layers × points', 'Angle', '1 thread', '4 threads', '8 threads'];
+    return {
+        'splitter-python': table([...headings, 'tmm_faster default'], python),
+        'threaded-c': table(headings, packed),
+    };
+}
+
+function plateTable() {
+    function median(samples) {
+        if (samples.length !== 10 || !samples.every(v => Number.isFinite(v) && v > 0)) {
+            throw new Error('Expected ten warm batch timings for the plate');
+        }
+        const sorted = [...samples].sort((a, b) => a - b);
+        return (sorted[4] + sorted[5]) / 2;
+    }
+    const times = r => {
+        const ratios = r.release_ms.map((v, i) => v / r.source_ms[i]);
+        const ms = [r.release_ms, r.source_ms].map(v => median(v).toFixed(3));
+        return [ms.join(' / '), median(ratios).toFixed(2) + '×'];
+    };
+    const names = { rust: 'Rust', c: 'C', python: 'Python', wasm: 'WebAssembly', js: 'JavaScript' };
+    const rows = Object.entries(names).map(([id, name]) => {
+        const find = which => plate.rows.find(r => r.implementation === id && r.case === which);
+        const clear = find('splitter'), absorbing = find('absorbing');
+        if (!clear || !absorbing || clear.release !== absorbing.release) {
+            throw new Error('Missing matching samples for ' + id);
+        }
+        return [name, clear.release, ...times(clear), ...times(absorbing)];
+    });
+    return table(['Implementation', 'Release', 'TiO₂ (ms)', 'Speedup', 'Ta₂O₅ (ms)', 'Speedup'], rows);
 }
 
 function coreTable(rows, batch) {
@@ -103,7 +146,8 @@ if ([pinned, defaults, native, rust, jsBatch].some(data => data.nbatch !== 128))
     throw new Error('Expected batches of 128 stacks');
 }
 const tables = {
-    'splitter-python': plateTable(),
+    ...threadTables(single),
+    'plate-release': plateTable(),
     'core-single': coreTable(single, false),
     'python-single': pythonTable(single, false),
     'core-batch': coreTable(batch, true),

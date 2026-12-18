@@ -59,11 +59,29 @@ Use [`coefficients`, `interface_admittances` and `field_profile`](api.md#amplitu
 
 A jet is a complex array of shape (4,), the Taylor terms $[f,\ f',\ f''/2!,\ f'''/3!]$ of a function of angular frequency, and jets over a grid are an array of shape (…, 4). The jet arithmetic broadcasts over the leading axes as numpy does, so one call builds a material's jets for a whole grid, as `cauchy_jet` in [Indices as jets](api.md#indices-as-jets) does.
 
-## Running many stacks
+## Threads for one spectrum
 
 Pass all the wavelengths for one stack to `rta_spectrum`. For a coherent stack in just s or p, use [`rta_spectrum_polarized`](api.md#rtaspectrumpolarized). For sampled materials, use one-dimensional NumPy arrays for both `n` and `k` in every layer so the package can prepare the whole table at once. For a constant index, a scalar is enough.
 
-The [C kernel](c.md#a-spectrum) in an x86-64 wheel chooses AVX2 or SSE2 at runtime. It can calculate several wavelengths together on one thread. You can keep the same Python calls and worker count.
+The [C kernel](c.md#a-spectrum) in an x86-64 wheel chooses AVX2 or SSE2 at runtime. It processes several wavelengths together even with one thread, for both transparent and absorbing films.
+
+For one long band, try splitting the wavelengths across four or eight native threads.
+
+```python
+import numpy as np
+import tmmcore
+
+wavelengths = np.linspace(400, 1100, 701)
+stack = {"incident": 1.0, "substrate": 1.52,
+         "layers": [{"n": 2.1, "k": 0.0005, "d": 65}, {"n": 1.46, "d": 94}] * 20}
+spectrum = tmmcore.rta_spectrum(stack, wavelengths, angle=45, threads=4)
+```
+
+`threads` is a positive integer that limits this call only, including the calling thread. It defaults to 1. The same keyword works on `rta_spectrum_polarized` and `rta_spectrum_mixed`. The output arrays stay in wavelength order. For short bands, the default often finishes sooner. See the [timings for 1, 4 and 8 threads](comparison.md#threads-for-one-spectrum).
+
+## Running many stacks
+
+Start with `threads=1` inside a pool that already evaluates stacks in parallel. Otherwise each pool worker can start more workers of its own.
 
 For many independent stacks, time a serial loop first. Short tasks can cost more to schedule than to calculate. Threads can help on longer spectra because the C call releases the Python interpreter lock. With processes, create the pool once and keep the arrays in each worker when possible. The [worker timings](comparison.md#python-workers) show how the choice depends on the workload.
 

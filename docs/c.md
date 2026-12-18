@@ -40,7 +40,7 @@ Pass the incident medium and substrate separately, each as two doubles `n, k` wi
 
 On x86-64, a coherent spectrum processes four wavelengths at a time with AVX2 or two with SSE2. The library checks for AVX2 at runtime. Compile for the oldest CPU you support. There is no need to enable AVX2 for the whole program.
 
-The vector calculation starts at the incident side and continues through transparent films with propagating waves. If a film absorbs, needs a grazing or critical-angle calculation, or requires matrix rescaling, the group finishes with the general calculation. Mixed stacks and targets without a vector implementation use the scalar calculation throughout.
+When a film absorbs or the wave becomes evanescent, the kernel switches to complex matrix arithmetic and continues processing wavelengths together. A group can finish in scalar code if it needs the grazing or critical-angle correction, large attenuation handling or matrix rescaling. Mixed stacks and targets without a vector implementation use the scalar calculation throughout.
 
 - Give `n0arr` and `nsarr` one `[n, k]` pair per wavelength, even for a constant index.
 - In `matNK`, put all the pairs for the first layer together, then all those for the second, and so on. In this flat, row-major array, layer `j` at wavelength `i` starts at `2 * (j * nLam + i)`.
@@ -48,11 +48,30 @@ The vector calculation starts at the incident side and continues through transpa
 
 For a stack with incoherent layers, call `tmm_rta_mixed` or `tmm_rta_spectrum_mixed`. After `N`, pass an array of `N` doubles in layer order. Use `0.0` for a coherent layer and `1.0` for an incoherent one. Any other value makes every output NaN. Passing `NULL` treats all layers as coherent. Invalid polarization codes give NaN in `tmm_rta_mixed` and `tmm_rta_spectrum_polarized`.
 
+## Threads for one spectrum
+
+The ordinary spectrum calls run on the calling thread. To split a grid into ranges, use [`tmm_rta_spectrum_threaded`](api.md#rtaspectrum) with a positive thread limit, including the caller. For both polarizations at a single angle with four threads, use
+
+```c
+int ranges = tmm_rta_spectrum_threaded(lambdas, nLam, &angle_deg, 1, -1,
+                                       n0arr, nsarr, matNK, thick, N, NULL, 4,
+                                       Rs, Ts, As, Rp, Tp, Ap);
+```
+
+The call waits for every range and returns the number of ranges used. The system may run fewer threads. Windows uses the system thread pool. On POSIX, compile and link with `-pthread` and define `TMM_USE_PTHREADS` when compiling the kernel. For example, on Linux use
+
+```bash
+cc -std=c99 -O2 -ffp-contract=off -DTMM_USE_PTHREADS -pthread -shared -fPIC src/c/tmm_kernel.c -lm -o libtmmcore.so
+```
+
+A plain POSIX build runs the same call serially. The threaded entry point is available only in native builds. Use a separate output buffer for each channel and keep all inputs unchanged until the call returns.
+
 ## Memory and errors
 
 You own the input and output arrays and can reuse them when the call returns. Check that the counts match your buffers before calling. The kernel cannot tell how much space you allocated.
 
-If the kernel runs out of working memory, it writes NaN to the outputs. Two calls report allocation failure separately. `tmm_deposition_spectra` returns 0 and leaves its outputs untouched. `tmm_growing_stack_create` returns `NULL`. On success, the growing stack copies the data it needs. Release the handle with `tmm_growing_stack_free`.
+If the kernel runs out of working memory, it writes NaN to the outputs. `tmm_rta_spectrum_threaded` also returns 0. `tmm_deposition_spectra` returns 0 and leaves its outputs untouched. `tmm_growing_stack_create` returns `NULL`. On success, the growing stack copies the data it needs. Release the handle with `tmm_growing_stack_free`.
+
 ## Amplitudes and fields
 
 The reference gives the [C buffer layouts for complex amplitudes, interface admittances and field profiles](api.md#amplitudes-and-fields). Use the [coefficient jets](api.md#coefficient-jets) to keep frequency derivatives through third order.

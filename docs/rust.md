@@ -24,7 +24,7 @@ Use `rta_spectrum` with a `SpectralStack`. Wrap each index in `GridValues::Const
 
 `result.rta` holds the selected power channels, and `result.s` and `result.p` hold both polarizations. Each channel has `reflectance`, `transmittance` and `absorptance` vectors of fractions. For a coherent band in just one polarization, use [`rta_spectrum_polarized`](api.md#rtaspectrumpolarized) with `Polarization::S` or `Polarization::P`. The calls return `Result`, so a program can propagate a `TmmError` with `?`.
 
-On x86-64, coherent spectra use AVX2 for groups of four wavelengths when available and SSE2 for pairs. A remaining single wavelength uses the scalar calculation. Other architectures use the scalar calculation for the whole grid.
+On x86-64, coherent spectra use AVX2 for groups of four wavelengths when available and SSE2 for pairs. Transparent and absorbing films both use this path. Trigonometric functions still run per wavelength. A remaining single wavelength uses the scalar calculation. Other architectures use the scalar calculation for the whole grid.
 
 ## Coated plates
 
