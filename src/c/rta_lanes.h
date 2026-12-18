@@ -81,8 +81,12 @@ static TARGET inline void FN(_unpack)(mat2 *out, FN(_matrix) m) {
 
 /* Snell's law and phase thickness (Macleod pp. 337-339, Eqs. 9.2, 9.5).
  * Keep the operations of snellCosTheta and csqrt_ for positive real cos².
- * Defer grazing corrections, evanescence and the critical limit to layerMatrix. */
-typedef struct { V k0, transverse, nr2, room; int normal, pol, count; } FN(_rays);
+ * Other films continue with the full complex product. */
+typedef struct {
+    V k0, transverse, nr2, room;
+    const grid_layout *grid;
+    int li, normal, pol, count;
+} FN(_rays);
 typedef struct { V angle, cosine, sine; } FN(_phase);
 
 static TARGET inline FN(_rays) FN(_setup)(const rta_band *band, int li, const rta_group *group) {
@@ -103,10 +107,23 @@ static TARGET inline FN(_rays) FN(_setup)(const rta_band *band, int li, const rt
     rays.transverse = LOAD(transverse);
     rays.nr2 = LOAD(nr2);
     rays.room = LOAD(room);
+    rays.grid = g;
+    rays.li = li;
     rays.normal = normal;
     rays.pol = band->pol;
     rays.count = normal ? 1 : band->nPol;
     return rays;
+}
+
+static TARGET inline void FN(_sincos)(V delta, V *cosine, V *sine) {
+    double phase[LANES], cs[LANES], sn[LANES];
+    STORE(phase, delta);
+    for (int j = 0; j < LANES; ++j) {
+        cs[j] = cos(phase[j]);
+        sn[j] = sin(phase[j]);
+    }
+    *cosine = LOAD(cs);
+    *sine = LOAD(sn);
 }
 
 static TARGET inline int FN(_propagation)(const FN(_rays) *rays, V n, double d, FN(_phase) *out) {
@@ -123,14 +140,7 @@ static TARGET inline int FN(_propagation)(const FN(_rays) *rays, V n, double d, 
     }
     V delta = MUL(MUL(n, MUL(rays->k0, SPLAT(d))), out->angle);
     if (!ALL_LE(ABS(delta), SPLAT(DBL_MAX))) return 0;
-    double phase[LANES], cs[LANES], sn[LANES];
-    STORE(phase, delta);
-    for (int j = 0; j < LANES; ++j) {
-        cs[j] = cos(phase[j]);
-        sn[j] = sin(phase[j]);
-    }
-    out->cosine = LOAD(cs);
-    out->sine = LOAD(sn);
+    FN(_sincos)(delta, &out->cosine, &out->sine);
     return 1;
 }
 
@@ -157,11 +167,14 @@ static TARGET inline int FN(_film)(const FN(_rays) *rays, const double *nk, doub
 }
 
 #if defined(_MSC_VER)
-__declspec(noinline)
+#define NOINLINE __declspec(noinline)
 #else
-__attribute__((noinline))
+#define NOINLINE __attribute__((noinline))
 #endif
-static TARGET int FN(_prefix)(const rta_band *band, int li, rta_group *group) {
+
+#include "rta_complex.h"
+
+NOINLINE static TARGET int FN(_prefix)(const rta_band *band, int li, rta_group *group) {
     const grid_layout *g = band->grid;
     FN(_rays) rays = FN(_setup)(band, li, group);
     FN(_matrix) identity = { SPLAT(1.0), SPLAT(0.0), SPLAT(0.0), SPLAT(1.0) };
@@ -171,7 +184,7 @@ static TARGET int FN(_prefix)(const rta_band *band, int li, rta_group *group) {
         double d = g->thick[i];
         if (!(d > 0.0)) continue;
         const double *nk = g->matNK + 2 * ((size_t)i * g->nLam + li);
-        if (!FN(_film)(&rays, nk, d, m)) break;
+        if (!FN(_film)(&rays, nk, d, m)) return FN(_complex_prefix)(&rays, group, m, i);
     }
     if (i > 0) {
         for (int p = 0; p < rays.count; ++p) FN(_unpack)(group->product[p], m[p]);
@@ -182,6 +195,7 @@ static TARGET int FN(_prefix)(const rta_band *band, int li, rta_group *group) {
 #undef LANES
 #undef FN
 #undef TARGET
+#undef NOINLINE
 #undef V
 #undef OP
 #undef LOAD

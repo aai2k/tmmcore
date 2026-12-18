@@ -21,7 +21,7 @@ use std::f64::consts::PI;
 /// and every admittance, and the caller carries it for t and T. The bound tests
 /// `Im delta` whatever k is: a lossless layer past the critical angle carries an
 /// evanescent wave with imaginary delta, and a thick one reaches it too.
-const MAX_IM_DELTA: f64 = 50.0;
+pub(crate) const MAX_IM_DELTA: f64 = 50.0;
 
 /// sin and cos of the angle of incidence. The cosine is taken directly:
 /// `sqrt(1 - sin^2)` keeps none of it near grazing incidence.

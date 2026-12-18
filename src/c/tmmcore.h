@@ -88,6 +88,24 @@ void tmm_rta_spectrum_mixed(const double *lambdas, int nLam,
                             double *outRs, double *outTs, double *outAs,
                             double *outRp, double *outTp, double *outAp);
 
+#if !defined(__wasm__) && !defined(__EMSCRIPTEN__)
+/* Native only. Same layout as tmm_rta_spectrum_mixed. For pol = -1 write
+ * s then p. For pol = 0 or 1 write R, T, A to the first three buffers and
+ * pass NULL for the last three. All output arrays must be disjoint from
+ * each other and the inputs. threads is a positive per-call limit, including
+ * the caller. Returns the number of ranges used (1 on a serial build), or
+ * 0 for an invalid count, polarization, mask or allocation failure.
+ * Windows uses the system pool. On POSIX build with -DTMM_USE_PTHREADS
+ * and compile and link with -pthread to enable parallel calls. */
+int tmm_rta_spectrum_threaded(const double *lambdas, int nLam,
+                              const double *theta_deg, int nTheta, int pol,
+                              const double *n0arr, const double *nsarr,
+                              const double *matNK, const double *thick, int N,
+                              const double *incoherent, int threads,
+                              double *outR, double *outT, double *outA,
+                              double *outRp, double *outTp, double *outAp);
+#endif
+
 /* Thickness derivatives */
 
 void tmm_jacobian(double lambda_nm, double theta_deg, int pol,

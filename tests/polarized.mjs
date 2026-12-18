@@ -38,6 +38,26 @@ function transparent(api, pol) {
     }
 }
 
+function absorbing(api, pol) {
+    // A clear pair, a pair with loss in just one lane, a lossy pair and a tail.
+    // Keep multiplying through clear films after the complex product starts.
+    const grid = [415, 460, 495, 540, 595, 650, 735];
+    const losses = [0, -0, 0.0005, 0, 0.02, 0.1, 0.2];
+    const cap = { n: 2.2, d: 60 };
+    const metal = { n: 0.15, k: 3.2, d: 22 };
+    const spacer = { n: 1.46, d: 95 };
+    const film = k => ({ n: 2.1, k, d: 75 });
+    const coating = k => ({ ...bare, layers: [cap, film(k), spacer, metal, spacer, cap] });
+    for (const angle of [0, 45, [0, 62, -23, 39, 81, -0, 54]]) {
+        spectrum(api, angle, pol, { grid, stack: coating(losses), at: i => coating(losses[i]) });
+    }
+
+    // One lane reaches the opaque correction after a shared absorbing prefix.
+    const opaque = k => ({ ...bare, layers: [metal, { n: 2, k, d: 5000 }, spacer] });
+    const thick = [0.01, 1, 0.2, 0, 0, 0.7, 0.1];
+    spectrum(api, 42, pol, { grid, stack: opaque(thick), at: i => opaque(thick[i]) });
+}
+
 function limits(api, pol) {
     // Only the stop band reaches the threshold for rescaling the product.
     const pair = [{ n: 2, d: 68.75 }, { n: 1, d: 137.5 }];
@@ -49,6 +69,8 @@ function limits(api, pol) {
     const angles = [28, 30.000000000000004, 30, 30.00000000000001, 65];
     const gap = { incident: 2, substrate: 2, layers: [{ n: 1, d: 120 }] };
     spectrum(api, angles, pol, { stack: gap });
+    const coated = [{ n: 2.1, k: 0.0005, d: 65 }, ...gap.layers, { n: 2.3, d: 50 }];
+    spectrum(api, angles, pol, { stack: { ...gap, layers: coated } });
     spectrum(api, angles, pol, { stack: { ...gap, substrate: 1, layers: [{ n: 1.5, d: 90 }] } });
     spectrum(api, [0, 89.9999999, 60, 90, 45], pol, { stack: { ...bare, layers: gap.layers } });
 
@@ -85,6 +107,7 @@ function check(api, name) {
             spectrum(api, angle, pol, { stack: GRID_STACK, at: pointStack });
         }
         transparent(api, pol);
+        absorbing(api, pol);
         limits(api, pol);
         const normal = api.rtaSpectrumPolarized(bare, [550], { pol });
         const { R, T, A } = api.rta(bare, 550, { pol });

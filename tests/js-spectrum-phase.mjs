@@ -33,6 +33,17 @@ check('grazing and absorbing incident medium', {
 check('critical and evanescent film', {
     incident: 2, substrate: 2, layers: [high, { n: 1, d: 5000 }, low],
 }, angles);
+const lossy = { ...high, k: Float64Array.of(0.0005, 0.1, 0.02, 0, -0, 3, 1e-12) };
+const silver = { n: 0.14, k: wavelengths.map(w => 3.2 + 0.004 * w), d: 18 };
+const absorbing = { incident: 1, substrate: 1.52, layers: [lossy, low, silver, low, lossy] };
+check('absorbing entrance film and silver at normal incidence', absorbing, 0);
+check('absorbing entrance film and silver at oblique incidence', absorbing, 45);
+check('critical or evanescent gap between absorbing films', {
+    incident: 2, substrate: 1.5, layers: [lossy, { n: 1, d: 120 }, silver, high],
+}, angles);
+check('weakly absorbing film near grazing incidence', {
+    incident: 1.5, substrate: 1, layers: [high, { n: 1.5, k: 1e-14, d: 260 }, low],
+}, angles);
 check('critical substrate and absent films', {
     incident: 2, substrate: 1, layers: [high, ...[0, NaN, -3].map(d => ({ n: 1, d }))],
 }, angles);

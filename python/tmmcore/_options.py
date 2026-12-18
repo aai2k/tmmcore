@@ -1,15 +1,33 @@
 """
 The wavelengths and keyword options of a call, read and checked: each reader
-returns the value as the C kernel takes it, or raises TypeError naming what is
+returns the value as the C kernel takes it, or raises an error naming what is
 wrong. polarized() runs a call in the polarization asked, and for "avg" in s
 and p, returning their mean.
 """
+
+import operator
 
 import numpy as np
 
 from ._stack import as_array, is_real, numeric_array
 
 POL_CODE = {"s": 0, "p": 1}
+_INT_MAX = np.iinfo(np.intc).max
+
+
+def read_threads(threads):
+    """Maximum number of native threads for this call, including the caller."""
+    if isinstance(threads, (bool, np.bool_)):
+        raise TypeError("threads must be an integer")
+    try:
+        count = operator.index(threads)
+    except TypeError:
+        raise TypeError("threads must be an integer") from None
+    if count < 1:
+        raise ValueError("threads must be positive")
+    if count > _INT_MAX:
+        raise OverflowError("threads must fit in a C int")
+    return count
 
 
 def read_wavelength(wavelength):

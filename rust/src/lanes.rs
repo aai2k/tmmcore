@@ -2,9 +2,9 @@
 //! the processor has it (chosen at run time). Each lane holds one wavelength, and every lane does
 //! the scalar code's additions, multiplications and divisions in the scalar code's order, so it
 //! rounds as the scalar code does and a grid gives the numbers of its point calls bit for bit.
-//! For a transparent layer with propagating waves the angle and phase thickness can also be
-//! evaluated in lanes. The real sine and cosine are taken per wavelength. Each layer shares
-//! its phase between s and p, including when it needs the general complex calculation.
+//! Transparent and absorbing layers share the same vector arithmetic for Snell's law and
+//! phase thickness. The real trigonometric and hyperbolic functions run per wavelength.
+//! Each layer shares its phase between s and p.
 //!
 //! A chunk with a layer at its critical angle in any lane, a case the scalar code treats apart,
 //! is left to the scalar code.
@@ -12,8 +12,8 @@
 use crate::Polarization;
 use crate::arith::{Mat2, Vec2};
 use crate::layer::{
-    Incidence, admittance, at_critical_angle, incident_cos_theta, layer_phase, snell_cos_theta,
-    substrate_vector,
+    Incidence, MAX_IM_DELTA, admittance, at_critical_angle, incident_cos_theta, layer_phase,
+    snell_cos_theta, substrate_vector,
 };
 use crate::spectrum::GridStack;
 use crate::stack::{Coefficients, Product, finish};
@@ -282,16 +282,16 @@ macro_rules! kernel {
                 }
             }
 
-            /// Macleod, 5th ed., pp. 337-339, Eqs. 9.2 and 9.5. Use the ordinary Snell
-            /// expression only when no lane needs the grazing correction in `snell_cos_theta`.
+            /// Macleod, 5th ed., pp. 33-34, Eqs. 2.85-2.86, conjugated for n + ik.
+            /// Leave the grazing correction in `snell_cos_theta` where cancellation is possible.
             #[inline]
             #[target_feature(enable = $feature)]
-            fn transparent_phase(&self, n: C, thickness_nm: f64) -> Option<Phase> {
-                if !all_zero(n.im) {
-                    return None;
-                }
+            fn cosine(&self, n: C) -> Option<C> {
                 if any_above(self.room, 0.0)
-                    && !all_ge(abs(sub(mul(n.re, n.re), self.nr2)), self.room)
+                    && !all_ge(
+                        abs(sub(add(mul(n.re, n.re), mul(n.im, n.im)), self.nr2)),
+                        self.room,
+                    )
                 {
                     return None;
                 }
@@ -299,40 +299,97 @@ macro_rules! kernel {
                 let square = mul_c(sin_theta, sin_theta);
                 let re = sub(splat(1.0), square.re);
                 let im = sub(splat(0.0), square.im);
-                if !all_positive(re) || !all_zero(im) {
-                    return None;
-                }
                 // For positive x, atan2(±0, x) is ±0. Keep its sign and both square
                 // roots from arith::sqrt so the radius rounds exactly as at a point.
-                let cos_theta = C {
-                    re: sqrt(sqrt(mul(re, re))),
-                    im,
+                if all_zero(im) && all_positive(re) {
+                    return Some(C {
+                        re: sqrt(sqrt(mul(re, re))),
+                        im,
+                    });
+                }
+                polar_root(re, im)
+            }
+
+            /// Phase thickness (Macleod, 5th ed., p. 337, Eq. 9.2).
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn phase<const NORMAL: bool>(&self, n: C, thickness_nm: f64) -> Option<Phase> {
+                let scale = mul(self.k0, splat(thickness_nm));
+                let (cos_theta, delta) = if NORMAL {
+                    // shared_normal excludes negative indices and signed negative zeros.
+                    let delta = C {
+                        re: mul(n.re, scale),
+                        im: mul(n.im, scale),
+                    };
+                    (splat_c(crate::arith::ONE), delta)
+                } else {
+                    let cos_theta = self.cosine(n)?;
+                    let scale = C {
+                        re: scale,
+                        im: splat(0.0),
+                    };
+                    (cos_theta, mul_c(mul_c(n, scale), cos_theta))
                 };
-                let scale = C {
-                    re: mul(self.k0, splat(thickness_nm)),
-                    im: splat(0.0),
-                };
-                let delta = mul_c(mul_c(n, scale), cos_theta);
-                if !all_zero(delta.im) || !all_ge(splat(f64::MAX), abs(delta.re)) {
+                if !all_ge(splat(f64::MAX), abs(delta.re)) {
                     return None;
                 }
-                // cosh(±0) = 1 and sinh(±0) = ±0 in arith::cos_sin.
                 let phase = store(delta.re);
                 let sin = load(&phase.map(f64::sin));
                 let cos = load(&phase.map(f64::cos));
+                let (ch, sh, excess) = if all_zero(delta.im) {
+                    // cosh(±0) = 1 and sinh(±0) = ±0 in arith::cos_sin.
+                    (splat(1.0), delta.im, [0.0; W])
+                } else {
+                    hyperbolic(delta.im)?
+                };
                 Some(Phase {
                     cos_theta,
                     cos_d: C {
-                        re: cos,
-                        im: mul(neg(sin), delta.im),
+                        re: mul(cos, ch),
+                        im: mul(neg(sin), sh),
                     },
                     sin_d: C {
-                        re: sin,
-                        im: mul(cos, delta.im),
+                        re: mul(sin, ch),
+                        im: mul(cos, sh),
                     },
-                    excess: [0.0; W],
+                    excess,
                 })
             }
+        }
+
+        // Keep the lane-wise transcendental calls separate so the compiler can still
+        // inline the common transparent phase into the matrix product loop.
+        #[inline(never)]
+        #[target_feature(enable = $feature)]
+        fn polar_root(re: V, im: V) -> Option<C> {
+            let radius = sqrt(sqrt(add(mul(re, re), mul(im, im))));
+            if !all_positive(radius) {
+                return None;
+            }
+            let (x, y) = (store(re), store(im));
+            let half: [f64; W] = core::array::from_fn(|l| y[l].atan2(x[l]) / 2.0);
+            Some(C {
+                re: mul(radius, load(&half.map(f64::cos))),
+                im: mul(radius, load(&half.map(f64::sin))),
+            })
+        }
+
+        /// Same bound and omitted log scale as `layer_phase`, separately in each lane.
+        #[inline(never)]
+        #[target_feature(enable = $feature)]
+        fn hyperbolic(im: V) -> Option<(V, V, [f64; W])> {
+            if !all_ge(splat(f64::MAX), abs(im)) {
+                return None;
+            }
+            let mut arg = im;
+            let mut excess = [0.0; W];
+            if any_above(abs(im), MAX_IM_DELTA) {
+                let bound = splat(MAX_IM_DELTA);
+                excess = store(max(sub(abs(im), bound), splat(0.0)));
+                arg = max(neg(bound), min(bound, im));
+            }
+            let arg = store(arg);
+            Some((load(&arg.map(f64::cosh)), load(&arg.map(f64::sinh)), excess))
         }
 
         #[inline]
@@ -415,7 +472,7 @@ macro_rules! kernel {
             });
             let mut matrices = [identity(); N];
             let mut scales = [[Product::new(); W]; N];
-            let rays = (!NORMAL).then(|| Rays::new(&wavelengths, &n0, &incidence));
+            let rays = Rays::new(&wavelengths, &n0, &incidence);
             for layer in &stack.layers {
                 let d = layer.thickness_nm;
                 // Not positive, NaN included: the layer is absent.
@@ -429,12 +486,9 @@ macro_rules! kernel {
                     cos_d,
                     sin_d,
                     excess,
-                } = rays
-                    .as_ref()
-                    .and_then(|r| r.transparent_phase(n, d))
-                    .or_else(|| {
-                        general_phase::<NORMAL>(&indices, d, &wavelengths, &n0, &incidence)
-                    })?;
+                } = rays.phase::<NORMAL>(n, d).or_else(|| {
+                    general_phase::<NORMAL>(&indices, d, &wavelengths, &n0, &incidence)
+                })?;
                 // `layer::admittance`: n cos(theta) for s, n / cos(theta) for p.
                 for p in 0..N {
                     let eta = match polarizations[p] {
@@ -524,6 +578,12 @@ mod avx2 {
 
     #[inline]
     #[target_feature(enable = "avx2")]
+    fn min(a: V, b: V) -> V {
+        _mm256_min_pd(a, b)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
     fn any_above(a: V, x: f64) -> bool {
         _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(a, _mm256_set1_pd(x))) != 0
     }
@@ -562,50 +622,69 @@ mod avx2 {
 
     #[cfg(test)]
     #[target_feature(enable = "avx2")]
-    fn check_transparent_phase() {
+    fn check_phase() {
         let wavelengths = [425.0, 500.0, 575.0, 650.0];
         let incident = [Complex64::new(1.5, 0.0); W];
         let angles = [0.0, 30.0, 37.0, 89.999999].map(Incidence::new);
         let rays = Rays::new(&wavelengths, &incident, &angles);
         let mut film = [Complex64::new(2.2, 0.0); W];
         film[2].im = -0.0;
-        let phase = rays.transparent_phase(load_c(&film), 90.0).unwrap();
-        let reference =
-            general_phase::<false>(&film, 90.0, &wavelengths, &incident, &angles).unwrap();
-        for (got, want) in [
-            (phase.cos_theta, reference.cos_theta),
-            (phase.cos_d, reference.cos_d),
-            (phase.sin_d, reference.sin_d),
+        let cut = incident[1].re * angles[1].sin0;
+        let mut mixed = film;
+        mixed[0].im = f64::MIN_POSITIVE;
+        mixed[1] = Complex64::new(0.2, 3.0);
+        mixed[2].im = 5e-4;
+        let mut evanescent = mixed;
+        evanescent[1] = Complex64::new(cut.next_down(), 0.0);
+        let mut both_bounds = mixed;
+        both_bounds[2].im = -3.0;
+        for (indices, d) in [
+            (film, 90.0),
+            (mixed, 90.0),
+            (mixed, 5000.0),
+            (both_bounds, 5000.0),
+            (evanescent, 90.0),
         ] {
+            let phase = rays.phase::<false>(load_c(&indices), d).unwrap();
+            let reference =
+                general_phase::<false>(&indices, d, &wavelengths, &incident, &angles).unwrap();
             assert_eq!(
-                store(got.re).map(f64::to_bits),
-                store(want.re).map(f64::to_bits)
+                phase.excess.map(f64::to_bits),
+                reference.excess.map(f64::to_bits)
             );
-            assert_eq!(
-                store(got.im).map(f64::to_bits),
-                store(want.im).map(f64::to_bits)
-            );
+            for (got, want) in [
+                (phase.cos_theta, reference.cos_theta),
+                (phase.cos_d, reference.cos_d),
+                (phase.sin_d, reference.sin_d),
+            ] {
+                assert_eq!(
+                    store(got.re).map(f64::to_bits),
+                    store(want.re).map(f64::to_bits)
+                );
+                assert_eq!(
+                    store(got.im).map(f64::to_bits),
+                    store(want.im).map(f64::to_bits)
+                );
+            }
         }
 
-        // A single absorbing, evanescent, critical or grazing lane must use the general phase.
-        let cut = incident[1].re * angles[1].sin0;
+        // A single critical or near-matched grazing lane must use the general phase.
         for (i, index) in [
-            (0, Complex64::new(2.2, f64::MIN_POSITIVE)),
-            (1, Complex64::new(cut.next_down(), 0.0)),
             (1, Complex64::new(cut, 0.0)),
             (3, incident[3]),
+            (3, Complex64::new(1.5, 1e-7)),
         ] {
             let mut mixed = film;
             mixed[i] = index;
-            assert!(rays.transparent_phase(load_c(&mixed), 90.0).is_none());
+            assert!(rays.phase::<false>(load_c(&mixed), 90.0).is_none());
         }
     }
 
     #[test]
-    fn transparent_phase_matches_general_phase_and_respects_its_limits() {
+    fn vector_phase_matches_general_phase_and_respects_its_limits() {
         if std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: the AVX2 code is only called after the feature check.
-            unsafe { check_transparent_phase() };
+            unsafe { check_phase() };
         }
     }
 }
@@ -673,6 +752,12 @@ mod sse2 {
     #[target_feature(enable = "sse2")]
     fn max(a: V, b: V) -> V {
         _mm_max_pd(a, b)
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn min(a: V, b: V) -> V {
+        _mm_min_pd(a, b)
     }
 
     #[inline]
@@ -865,6 +950,15 @@ mod tests {
             (
                 "transparent multilayer, oblique incidence",
                 grid(13, vec![37.0], air, &quarter),
+            ),
+            (
+                "absorbing films at grazing incidence",
+                grid(
+                    6,
+                    vec![89.999999],
+                    Complex64::new(1.5, 0.002),
+                    &[(1.5, 1e-6, 20.0), (0.17, 3.8, 24.0), (1.5, 5e-4, 70.0)],
+                ),
             ),
         ]
     }

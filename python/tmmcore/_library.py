@@ -21,7 +21,7 @@ _I = ctypes.c_int
 
 # The point calls start with (λ, θ, pol, n0 re, n0 im, ns re, ns im, layers, N),
 # the grid calls with (λs, nLam, θs, nθ, pol, n0s, nss, index table, d, N),
-# pol left out where a call computes both.
+# pol omitted for calls that always compute both polarizations.
 _POINT = [_D, _D, _I, _D, _D, _D, _D, _P, _I]
 _GRID = [_P, _I, _P, _I, _I, _P, _P, _P, _P, _I]
 _GRID_BOTH = [_P, _I, _P, _I, _P, _P, _P, _P, _I]
@@ -31,6 +31,7 @@ _SIGNATURES = {
     "tmm_rta": (None, _POINT + [_P]),
     "tmm_rta_spectrum": (None, _GRID_BOTH + [_P] * 6),
     "tmm_rta_spectrum_polarized": (None, _GRID + [_P] * 3),
+    "tmm_rta_spectrum_threaded": (_I, _GRID + [_P, _I] + [_P] * 6),
     "tmm_rta_mixed": (None, _POINT + [_P, _P]),
     "tmm_rta_spectrum_mixed": (None, _GRID_BOTH + [_P] * 7),
     "tmm_coefficients": (None, _POINT + [_P]),

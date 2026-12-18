@@ -245,8 +245,8 @@ void tmm_rta(double lambda_nm, double theta_deg, int pol,
  * Outputs (each nLam): R, T, A for the requested polarization, or two
  * such triples in s, p order when both are requested. */
 
-/* Continue from the product of the leading transparent films. A mixed
- * stack, a scalar tail or a group starting with a metal has no prefix. */
+/* Finish each wavelength from its SIMD product. A mixed stack, scalar tail
+ * or group needing the general calculation from layer zero has no prefix. */
 static void grid_point(const rta_band *band, const rta_group *group, int li, int j) {
     const grid_layout *g = band->grid;
     double **out = band->out;
@@ -282,28 +282,28 @@ static void grid_group(const rta_band *band, int start, int width) {
     for (int j = 0; j < width; ++j) grid_point(band, &group, start + j, j);
 }
 
-static void rta_grid(const grid_layout *g, const double *incoherent,
-                     int pol, int nPol, double **out) {
-    int valid = valid_rta_inputs(pol, incoherent, g->N);
-    /* Reusable per-λ layer scratch [n_re, n_im, d] × N. */
-    double *layers = NULL;
+#include "rta_threads.h"
+
+static int rta_grid(rta_band band, int threads) {
+    const grid_layout *g = band.grid;
+    int width = rta_width(g, band.incoherent);
+    int groups = g->nLam / width;
+    int count = threads > 1 && groups > 1 ? rta_workers(threads, groups) : 1;
+    rta_work work = { band, width, count };
+    int valid = threads > 0 && g->nLam >= 0 && valid_rta_inputs(band.pol, band.incoherent, g->N);
     if (valid && g->N > 0) {
-        layers = (double *)malloc(sizeof(double) * 3 * g->N);
-        valid = layers != NULL;
+        /* Each range reuses its own [n_re, n_im, d] scratch throughout. */
+        size_t stride = sizeof(double) * 3;
+        if ((size_t)g->N <= (size_t)-1 / stride / count)
+            work.band.layers = (double *)malloc(stride * g->N * count);
+        valid = work.band.layers != NULL;
     }
     if (!valid) {
-        for (int o = 0; o < 3 * nPol; o++) fill_nan(out[o], g->nLam);
-        return;
+        for (int o = 0; o < 3 * band.nPol; o++) fill_nan(band.out[o], g->nLam);
+        return 0;
     }
-
-    const rta_band band = { g, incoherent, pol, nPol, out, layers };
-    int width = rta_width(g, incoherent);
-    for (int li = 0; li < g->nLam; li += width) {
-        while (width > g->nLam - li) width /= 2;
-        grid_group(&band, li, width);
-    }
-
-    free(layers);
+    rta_execute(&work);
+    return work.count;
 }
 
 TMM_EXPORT("tmm_rta_spectrum_polarized")
@@ -314,7 +314,8 @@ void tmm_rta_spectrum_polarized(const double *lambdas, int nLam,
                                 double *outR, double *outT, double *outA) {
     const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
     double *out[3] = { outR, outT, outA };
-    rta_grid(&g, NULL, pol, 1, out);
+    const rta_band band = { &g, NULL, pol, 1, out, NULL };
+    rta_grid(band, 1);
 }
 
 TMM_EXPORT("tmm_rta_spectrum_mixed")
@@ -327,8 +328,25 @@ void tmm_rta_spectrum_mixed(const double *lambdas, int nLam,
                             double *outRp, double *outTp, double *outAp) {
     const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
     double *out[6] = { outRs, outTs, outAs, outRp, outTp, outAp };
-    rta_grid(&g, incoherent, 0, 2, out);
+    const rta_band band = { &g, incoherent, 0, 2, out, NULL };
+    rta_grid(band, 1);
 }
+
+#if !defined(__wasm__) && !defined(__EMSCRIPTEN__)
+TMM_NATIVE_EXPORT
+int tmm_rta_spectrum_threaded(const double *lambdas, int nLam,
+                              const double *theta_deg, int nTheta, int pol,
+                              const double *n0arr, const double *nsarr,
+                              const double *matNK, const double *thick, int N,
+                              const double *incoherent, int threads,
+                              double *outR, double *outT, double *outA,
+                              double *outRp, double *outTp, double *outAp) {
+    const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N };
+    double *out[6] = { outR, outT, outA, outRp, outTp, outAp };
+    const rta_band band = { &g, incoherent, pol == -1 ? 0 : pol, pol == -1 ? 2 : 1, out, NULL };
+    return rta_grid(band, threads);
+}
+#endif
 
 TMM_EXPORT("tmm_rta_spectrum")
 void tmm_rta_spectrum(const double *lambdas, int nLam,

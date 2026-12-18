@@ -65,8 +65,10 @@
 #if defined(__wasm__) || defined(__EMSCRIPTEN__)
 #define TMM_EXPORT(name) __attribute__((export_name(name)))
 #elif defined(_WIN32)
-#define TMM_EXPORT(name) __declspec(dllexport)
+#define TMM_NATIVE_EXPORT __declspec(dllexport)
+#define TMM_EXPORT(name) TMM_NATIVE_EXPORT
 #else
+#define TMM_NATIVE_EXPORT
 #define TMM_EXPORT(name)
 #endif
 

@@ -79,6 +79,19 @@ class GridStack(unittest.TestCase):
         self.assertEqual(table.shape, (2, 701))
         self.assertEqual(table.tobytes(), np.array(expected).tobytes())
 
+    def test_sampled_signed_zeros_and_nonfinite(self):
+        losses = np.array([0.0, -0.0, -0.1, 0.1])
+        indices = np.array([1.5, 1.4, -1.5, 1e-310])
+        samples = [(indices, losses), (np.full(4, -0.0), losses),
+                   (indices, np.array([np.inf, -np.inf, np.nan, -0.0]))]
+        for n, k in samples:
+            layer = {"n": n, "k": k, "d": 20.0}
+            stack = {"incident": 1.0, "substrate": 1.52, "layers": [layer]}
+            with np.errstate(invalid="ignore"):
+                _, _, table, _ = _stack.grid_stack(stack, 4)
+                expected = _stack.read_index({"n": n, "k": k}, "layer", 4)
+            self.assertEqual(table.tobytes(), expected.tobytes())
+
     def test_invalid_samples(self):
         layer = {"n": np.ones(3), "k": np.zeros(3), "d": 20.0}
         for invalid, message in [({"n": np.ones(3, dtype=complex)}, "k goes inside n"),

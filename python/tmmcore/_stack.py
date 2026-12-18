@@ -195,8 +195,15 @@ def _grid_layers(layers, n_lam):
     if all(type(a) is np.ndarray and a.shape == (n_lam,) and a.dtype.kind in "fiu"
            for _, n, k in layers for a in (n, k)):
         table = np.array([n for _, n, _ in layers], dtype=np.complex128)
-        table += 1j * np.array([k for _, _, k in layers], dtype=np.float64)
-        return table
+        table.imag = [k for _, _, k in layers]
+        # Avoid a second complex table for 1j * k. Adding k to the zero
+        # imaginary part of n turns either signed zero into positive zero.
+        if np.isfinite(table).all() and (table.real != 0).all():
+            table.imag += 0.0
+            return table
+        # A zero n can change sign, and an infinite k can make the real
+        # part NaN. Keep the same complex arithmetic as _numpy_index.
+        return table.real.astype(np.complex128) + 1j * table.imag
     return np.array([_index(n, k, n_lam, where) for where, n, k in layers], dtype=np.complex128)
 
 

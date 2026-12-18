@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+from glob import glob
 
 from setuptools import Extension, setup
 from setuptools.command.bdist_wheel import bdist_wheel
@@ -37,6 +38,9 @@ class SharedLibrary(build_ext):
         if self.compiler.compiler_type != "msvc":
             ext.extra_compile_args = ["-std=c99", "-O3", "-ffp-contract=off", "-flto"]
             ext.extra_link_args = ["-O3", "-ffp-contract=off", "-flto"]
+            if sys.platform != "win32":
+                ext.extra_compile_args += ["-DTMM_USE_PTHREADS", "-pthread"]
+                ext.extra_link_args.append("-pthread")
         super().build_extension(ext)
 
     def get_export_symbols(self, ext):
@@ -58,6 +62,7 @@ setup(
     ext_modules=[Extension(
         "tmmcore._tmmcore",
         sources=[os.path.join("..", "src", "c", name) for name in SOURCES],
+        depends=sorted(glob(os.path.join("..", "src", "c", "*.h"))),
         libraries=[] if sys.platform == "win32" else ["m"],
     )],
     cmdclass={"build_ext": SharedLibrary, "bdist_wheel": PlatformWheel},

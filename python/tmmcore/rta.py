@@ -66,28 +66,35 @@ def rta_mixed(stack, incoherent, wavelength, *, angle=0.0, pol="avg"):
     return rta(_with_mask(stack, incoherent), wavelength, angle=angle, pol=pol)
 
 
-def rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg"):
+def rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg", threads=1):
     """
     R, T and A over a wavelength grid.
 
     Takes the arguments of rta, with the wavelengths as a list or array, and
-    the angle as one number or one per wavelength.
+    the angle as one number or one per wavelength. Set threads to a positive
+    integer to split the wavelengths among up to that many native threads
+    for this call. The default uses only the calling thread.
 
     Returns {"R", "T", "A"} for the polarization asked and {"Rs", "Ts", "As",
     "Rp", "Tp", "Ap"} for s and p, each an array over the wavelengths.
     """
+    threads = _options.read_threads(threads)
     lambdas = _options.read_wavelengths(wavelengths)
     n_lam = len(lambdas)
     angles = _options.read_angle(angle, n_lam)
     pol = _options.read_rta_pol(pol)
     n0, ns, table, thick, incoherent = _stack.grid_stack(stack, n_lam, with_mask=True)
     outs = [np.empty(n_lam) for _ in range(6)]
-    args = (address(lambdas), n_lam, address(angles), len(angles), address(n0), address(ns),
-            address(table), address(thick), len(thick))
-    if incoherent is None:
-        lib.tmm_rta_spectrum(*args, *map(address, outs))
+    grid = (address(lambdas), n_lam, address(angles), len(angles))
+    media = (address(n0), address(ns), address(table), address(thick), len(thick))
+    if threads > 1:
+        # -1 computes both polarizations, including when pol selects just one for R, T and A.
+        lib.tmm_rta_spectrum_threaded(*grid, -1, *media, _stack.optional_address(incoherent),
+                                      threads, *map(address, outs))
+    elif incoherent is None:
+        lib.tmm_rta_spectrum(*grid, *media, *map(address, outs))
     else:
-        lib.tmm_rta_spectrum_mixed(*args, address(incoherent), *map(address, outs))
+        lib.tmm_rta_spectrum_mixed(*grid, *media, address(incoherent), *map(address, outs))
     both = dict(zip(["Rs", "Ts", "As", "Rp", "Tp", "Ap"], outs))
 
     def pick(quantity):
@@ -97,22 +104,25 @@ def rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg"):
     return {"R": pick("R"), "T": pick("T"), "A": pick("A"), **both}
 
 
-def rta_spectrum_mixed(stack, incoherent, wavelengths, *, angle=0.0, pol="avg"):
+def rta_spectrum_mixed(stack, incoherent, wavelengths, *, angle=0.0, pol="avg", threads=1):
     """
     R, T and A as in rta_spectrum, with the separate mask of rta_mixed.
-    The same mask applies to every wavelength.
+    The same mask applies to every wavelength. As in rta_spectrum, threads
+    limits the number of native threads used by this call.
     """
-    return rta_spectrum(_with_mask(stack, incoherent), wavelengths, angle=angle, pol=pol)
+    return rta_spectrum(_with_mask(stack, incoherent), wavelengths, angle=angle, pol=pol, threads=threads)
 
 
-def rta_spectrum_polarized(stack, wavelengths, *, angle=0.0, pol):
+def rta_spectrum_polarized(stack, wavelengths, *, angle=0.0, pol, threads=1):
     """
     Compute a coherent spectrum for one polarization. Set pol to "s" or "p"
     even at normal incidence. Wavelengths are in nm and angle is in degrees,
-    one number or one per wavelength.
+    one number or one per wavelength. As in rta_spectrum, threads limits
+    the number of native threads used by this call.
 
     Returns {"R", "T", "A"}, each an array over the wavelengths.
     """
+    threads = _options.read_threads(threads)
     lambdas = _options.read_wavelengths(wavelengths)
     n_lam = len(lambdas)
     angles = _options.read_angle(angle, n_lam)
@@ -120,7 +130,10 @@ def rta_spectrum_polarized(stack, wavelengths, *, angle=0.0, pol):
         raise TypeError("pol must be 's' or 'p'")
     n0, ns, table, thick = _stack.grid_stack(stack, n_lam)
     outs = [np.empty(n_lam) for _ in range(3)]
-    lib.tmm_rta_spectrum_polarized(address(lambdas), n_lam, address(angles), len(angles), _options.POL_CODE[pol],
-                                   address(n0), address(ns), address(table), address(thick), len(thick),
-                                   *map(address, outs))
+    args = (address(lambdas), n_lam, address(angles), len(angles), _options.POL_CODE[pol],
+            address(n0), address(ns), address(table), address(thick), len(thick))
+    if threads > 1:
+        lib.tmm_rta_spectrum_threaded(*args, None, threads, *map(address, outs), None, None, None)
+    else:
+        lib.tmm_rta_spectrum_polarized(*args, *map(address, outs))
     return dict(zip(["R", "T", "A"], outs))

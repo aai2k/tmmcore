@@ -37,6 +37,21 @@ function cdiv([ar, ai], [br, bi]) {
     const d = br * br + bi * bi;
     return [(ar * br + ai * bi) / d, (ai * br - ar * bi) / d];
 }
+
+// For spectrum scratch buffers. Either input may also be the destination.
+function cmulInto(out, a, b) {
+    const re = a[0] * b[0] - a[1] * b[1];
+    out[1] = a[0] * b[1] + a[1] * b[0];
+    out[0] = re;
+}
+
+function cdivInto(out, a, b) {
+    const d = b[0] * b[0] + b[1] * b[1];
+    const re = (a[0] * b[0] + a[1] * b[1]) / d;
+    out[1] = (a[1] * b[0] - a[0] * b[1]) / d;
+    out[0] = re;
+}
+
 function cabs2([ar, ai]) { return ar * ar + ai * ai; }
 function cconj([ar, ai]) { return [ar, -ai]; }
 function csqrt([ar, ai]) {
@@ -186,12 +201,20 @@ const MAX_IM_DELTA = 50;
 // the bound held it and 0 elsewhere: the natural log of the factor the held
 // matrix falls short of the true one by.
 function layerPhase(nj, dj_nm, lambda_nm, cosTheta_j) {
-    const k0 = (2 * Math.PI) / lambda_nm;
-    const delta = cmul(cmul(nj, [k0 * dj_nm, 0]), cosTheta_j);
+    const delta = [0, 0];
+    const excess = phaseInto(delta, nj, (2 * Math.PI) / lambda_nm * dj_nm, cosTheta_j);
+    return { delta, excess };
+}
+
+function phaseInto(delta, nj, k0d, cosTheta_j) {
+    delta[0] = k0d;
+    delta[1] = 0;
+    cmulInto(delta, nj, delta);
+    cmulInto(delta, delta, cosTheta_j);
     const excess = Math.abs(delta[1]) > MAX_IM_DELTA ? Math.abs(delta[1]) - MAX_IM_DELTA : 0;
     if (delta[1] > MAX_IM_DELTA) delta[1] = MAX_IM_DELTA;
     else if (delta[1] < -MAX_IM_DELTA) delta[1] = -MAX_IM_DELTA;
-    return { delta, excess };
+    return excess;
 }
 
 // The log scale layerMatrix leaves out for the same arguments: its matrix
@@ -213,10 +236,8 @@ function layerAdmittance(nj, cosTheta_j, pol) {
 // material act as one layer of their summed thickness, so matrices of one
 // admittance compose by adding phases: M(a)·M(b) = M(a + b).
 function phaseMatrix(delta, eta) {
-    return matrixFromTrig(ccos(delta), csin(delta), eta);
-}
-
-function matrixFromTrig(cosD, sinD, eta) {
+    const cosD = ccos(delta);
+    const sinD = csin(delta);
     const iSinD_div_eta = cmul([0, -1], cdiv(sinD, eta));
     const iEta_sinD     = cmul([0, -1], cmul(eta, sinD));
     return [
@@ -298,7 +319,8 @@ function layerAbsorptance(R, T, eta0, r) {
 export {
     cadd, csub, cmul, cdiv, cabs2, cconj, csqrt, ccos, csin, creal, cimag, cscale,
     matmul, cmatvec, rescaleMatrix, incidence, snellCosTheta, incidentCosTheta,
-    layerPhase, layerLogScale, layerAdmittance, phaseMatrix, matrixFromTrig, layerMatrix,
+    layerPhase, layerLogScale, layerAdmittance, phaseMatrix, layerMatrix,
+    cmulInto, cdivInto, phaseInto,
     atCriticalAngle, criticalGenerator, generatorMatrix, criticalMatrix,
     substrateVector, transmittedFlux, layerAbsorptance,
 };

@@ -83,6 +83,12 @@ jobs:
         if: runner.os != 'Windows'
         run: cc -std=c99 -pedantic -Wall -Wextra -Werror -Wmissing-prototypes -fsyntax-only -include src/c/tmmcore.h src/c/tmm_kernel.c
 
+      - name: Compare partitioned and serial spectra (gcc / clang)
+        if: runner.os != 'Windows'
+        run: |
+          cc -std=c99 -pedantic -Wall -Wextra -Werror -O2 -ffp-contract=off -DTMM_USE_PTHREADS -pthread -Isrc/c tests/native_spectrum.c src/c/tmm_kernel.c -lm -o native_spectrum
+          ./native_spectrum --require-parallel
+
       - name: Compile (MSVC)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -99,6 +105,9 @@ jobs:
 
           cl /c /W3 /WX /O2 src\c\*.c
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /W3 /WX /O2 /Isrc\c tests\native_spectrum.c src\c\tmm_kernel.c /Fe:native_spectrum.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\native_spectrum.exe --require-parallel
 
   # Rebuild both WebAssembly modules on the same platform as the committed
   # binaries. The comparison is byte for byte.
