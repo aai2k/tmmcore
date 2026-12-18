@@ -1,5 +1,5 @@
 site_name: tmmcore
-site_description: Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives
+site_description: Fast transfer-matrix calculations for thin-film optics in JavaScript, Python, C, Rust and WebAssembly. Full spectra, ellipsometry and exact analytic derivatives.
 site_url: https://aai2k.github.io/tmmcore/
 repo_url: https://github.com/aai2k/tmmcore
 repo_name: aai2k/tmmcore

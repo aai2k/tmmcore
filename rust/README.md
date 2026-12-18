@@ -1,10 +1,12 @@
 # tmmcore
 
-Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives.
+**Fast transfer-matrix calculations for thin-film optics in Rust.**
 
 [API reference](https://aai2k.github.io/tmmcore/api/) · [Rust documentation](https://docs.rs/tmmcore) · [Source](https://github.com/aai2k/tmmcore)
 
-Compute R, T and A for absorbing and dispersive stacks, their thickness Jacobian and Hessian, and the needle-insertion P-function. Phase calls give GD, GDD and TOD and their thickness derivatives. Monitoring calls give forward R and T and reverse R as each layer is deposited.
+Calculate reflectance, transmittance and absorptance for both polarizations across a wavelength grid in one call. On x86-64, `rta_spectrum` uses SIMD for coherent spectra through transparent and absorbing films. For repeated thickness trials, `prepare_rta_spectrum` lets you reuse the materials and grid.
+
+The crate also computes reflection Ψ and Δ, phase dispersion and exact analytic thickness derivatives. The same calculations are available in [JavaScript and WebAssembly](https://aai2k.github.io/tmmcore/getting-started/), [Python](https://aai2k.github.io/tmmcore/python/) and [C](https://aai2k.github.io/tmmcore/c/).
 
 ## Install
 

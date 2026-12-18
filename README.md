@@ -8,19 +8,23 @@
        width="320">
 </picture>
 
-**Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives.**
+**Fast transfer-matrix calculations for thin-film optics**
+
+[JavaScript](https://aai2k.github.io/tmmcore/getting-started/) · [Python](https://aai2k.github.io/tmmcore/python/) · [C](https://aai2k.github.io/tmmcore/c/) · [Rust](https://aai2k.github.io/tmmcore/rust/) · [WebAssembly](https://aai2k.github.io/tmmcore/getting-started/#turning-on-webassembly)
 
 [![npm](https://img.shields.io/npm/v/tmmcore)](https://www.npmjs.com/package/tmmcore) [![PyPI](https://img.shields.io/pypi/v/tmmcore)](https://pypi.org/project/tmmcore/) [![crates.io](https://img.shields.io/crates/v/tmmcore)](https://crates.io/crates/tmmcore) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**[Documentation](https://aai2k.github.io/tmmcore/)** · **[API reference](https://aai2k.github.io/tmmcore/api/)**
+**[Documentation](https://aai2k.github.io/tmmcore/)** · **[API reference](https://aai2k.github.io/tmmcore/api/)** · **[Benchmarks](https://aai2k.github.io/tmmcore/comparison/#speed-on-one-stack)**
 
 </div>
 
-Takes a stack of layers and returns reflectance, transmittance and absorptance for absorbing and dispersive materials, at any angle of incidence, in s and p polarization. Alongside the spectra it returns the exact thickness Jacobian, the exact thickness Hessian, and the needle-insertion P-function, computed analytically rather than by finite differences.
+Calculate reflectance, transmittance and absorptance for s and p polarization across a whole wavelength band in one call. When refining a coating, [prepare the spectrum](https://aai2k.github.io/tmmcore/api/#trying-different-thicknesses) once and pass only the new layer thicknesses at each step.
 
-It also computes phase, group delay, GDD and third-order dispersion, by carrying the same matrix in third-order Taylor arithmetic. They are exact frequency derivatives, so they do not depend on the wavelength grid and there is no finite-difference step to tune, and their thickness derivatives come from the same call.
+Layers can be absorbing and dispersive. For a plate coated on both faces, mark the glass layer with `incoherent: true` in `rta` or `rtaSpectrum`. The coatings retain their interference fringes.
 
-The kernel is available in JavaScript, WebAssembly, Python, Rust and C. For a plate coated on both faces, mark the glass layer with `incoherent: true` in `rta` or `rtaSpectrum`. The coatings retain their interference fringes.
+tmmcore also computes reflection Ψ and Δ, the electric field inside the stack and exact analytic derivatives for coating design. These include the thickness Jacobian and Hessian and the needle-insertion P-function.
+
+The phase calls give group delay, GDD and third-order dispersion together with their thickness derivatives. The frequency derivatives come from the transfer matrix itself, so they are independent of the wavelength step.
 
 ## Install
 
@@ -95,13 +99,6 @@ Angles are in degrees from the normal. The [API reference](https://aai2k.github.
 | Layer order | incident medium first, substrate last |
 
 This is the complex conjugate of Macleod's convention. R, T and A are the same under conjugation; the phase calls report phase in Macleod's convention, as [Units and signs](https://aai2k.github.io/tmmcore/api/#units-and-signs) explains. [Conventions](https://aai2k.github.io/tmmcore/conventions/) covers absorbing incident media and polarization signs.
-
-## Language guides
-
-- [JavaScript and WebAssembly](https://aai2k.github.io/tmmcore/getting-started/)
-- [Python](https://aai2k.github.io/tmmcore/python/)
-- [Rust](https://aai2k.github.io/tmmcore/rust/)
-- [C](https://aai2k.github.io/tmmcore/c/)
 
 ## Using the C directly
 

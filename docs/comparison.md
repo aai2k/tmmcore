@@ -1,6 +1,6 @@
 # Comparison with other packages
 
-How long does it take to calculate a spectrum in each language? The tables below give wall time in **milliseconds** for the same wavelength band in s and p. Lower is faster. All measurements are on CPU.
+At normal incidence, tmmcore in Rust used one CPU thread and recorded the shortest time in all eight [single-stack tests](#speed-on-one-stack) and all four [128-stack tests](#speed-on-128-stacks). Each test covered both polarizations. The tables show elapsed time in **milliseconds**.
 
 We tested the [18 December 2026 source build](https://github.com/aai2k/tmmcore/commit/9a435055427ab2efa23e7f2e3620a2d82e5f7801) on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). WebAssembly used [the SIMD128 module](getting-started.md#turning-on-webassembly).
 

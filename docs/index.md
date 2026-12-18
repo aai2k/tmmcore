@@ -1,6 +1,10 @@
 # tmmcore
 
-Calculate reflectance, transmittance and absorptance for a thin-film stack, from a single coated surface to a plate coated on both faces. Start with [Conventions](conventions.md) for units and signs. The [API reference](api.md) shows the same calculation in four languages.
+tmmcore is a fast transfer-matrix library for thin-film optics in JavaScript, Python, C, Rust and WebAssembly.
+
+Calculate reflectance, transmittance and absorptance for both polarizations across a whole wavelength band in one call. For coating design, [reuse the same grid and materials](api.md#trying-different-thicknesses) across trials or calculate [exact analytic thickness derivatives](api.md#thickness-derivatives).
+
+In our CPU benchmarks, tmmcore’s Rust implementation was the fastest we tested on all eight [normal-incidence spectra](comparison.md#speed-on-one-stack) and all four [batches of 128 stacks](comparison.md#speed-on-128-stacks).
 
 <div class="grid cards" markdown>
 
@@ -32,9 +36,12 @@ Calculate reflectance, transmittance and absorptance for a thin-film stack, from
 
 ## Choose a calculation
 
+See [Conventions](conventions.md) for units and signs. The [API reference](api.md) shows each calculation side by side in the supported languages.
+
 | Task | Start with |
 |---|---|
 | Find R, T and A at one wavelength or across a band | [Power and spectra](api.md#r-t-and-a) |
+| Try many sets of thicknesses on the same wavelength grid | [Prepared spectra](api.md#trying-different-thicknesses) |
 | Include light returning from the back of a thick plate | [Incoherent layers](api.md#incoherent-layers) |
 | Find complex amplitudes, interface admittances or the field inside the stack | [Amplitudes and fields](api.md#amplitudes-and-fields) |
 | Calculate reflection Ψ and Δ or fit layer thicknesses to measured angles | [Ellipsometry](api.md#ellipsometry) |

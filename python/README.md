@@ -1,12 +1,12 @@
 # tmmcore
 
-**Transfer-matrix method for multilayer thin-film optics, with exact analytic derivatives.**
+**Fast transfer-matrix calculations for thin-film optics in Python.**
 
 [Documentation](https://aai2k.github.io/tmmcore/) · [Python](https://aai2k.github.io/tmmcore/python/) · [Source](https://github.com/aai2k/tmmcore)
 
-Takes a stack of layers and returns reflectance, transmittance and absorptance for absorbing and dispersive materials, at any angle of incidence, in s and p polarization. Alongside them it returns the exact thickness Jacobian and Hessian, and phase, group delay, GDD and third-order dispersion with their thickness derivatives, all computed analytically rather than by finite differences.
+Pass a wavelength array to `rta_spectrum` to calculate reflectance, transmittance and absorptance for both polarizations in one call. For long spectra, use `threads` to split the work across CPU cores. When fitting layer thicknesses, `prepare_rta_spectrum` lets you reuse the same materials and wavelength grid across trials.
 
-The wheel includes the C kernel for your platform. Its only dependency is NumPy.
+The wheel includes the C kernel and requires only NumPy. tmmcore also computes reflection Ψ and Δ, phase dispersion and exact analytic thickness derivatives. The same calculations are available in [JavaScript and WebAssembly](https://aai2k.github.io/tmmcore/getting-started/), [C](https://aai2k.github.io/tmmcore/c/) and [Rust](https://aai2k.github.io/tmmcore/rust/).
 
 ## Install
 
