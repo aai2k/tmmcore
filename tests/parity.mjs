@@ -5,10 +5,9 @@
  * rtaSpectrum).
  *
  *   • each export's call is on the module and on an instance, with the same
- *     parameter names, except the exports of the growing stack, which make
- *     one call, growingStack
- *   • every public instance call has a corresponding C export or belongs to growingStack
- *   • the module offers none of the growing stack's exports under its own name
+ *     parameter names, except for the operations exposed through handles
+ *   • every public instance call has a corresponding C export or composes several of them
+ *   • handle operations are absent as stand-alone module calls
  *
  * Skips cleanly if tmm_kernel.wasm has not been built.
  *
@@ -29,10 +28,13 @@ if (!existsSync(WASM)) {
 }
 const wasm = await tmmcore.instantiateTmmWasm(readFileSync(WASM));
 
-// The exports of the growing stack: growingStack runs the first, and the
-// setTop, sample and free of the handle it returns the other three.
-const NOT_CALLS = ['growingStackCreate', 'growingStackSetTop', 'growingStackSample', 'growingStackFree'];
-const COMPOUND = ['growingStack'];
+// Both prepared-spectrum constructors use tmm_prepare_rta_spectrum. The
+// separate-mask form and growingStack have no export of their own name.
+const NOT_CALLS = [
+    'growingStackCreate', 'growingStackSetTop', 'growingStackSample', 'growingStackFree',
+    'preparedRtaSpectrumEvaluate', 'preparedRtaSpectrumFree',
+];
+const COMPOUND = ['growingStack', 'prepareRtaSpectrumMixed'];
 
 const C = join(HERE, '..', 'src', 'c');
 const source = readdirSync(C).filter(file => file.endsWith('.c'))
@@ -53,6 +55,7 @@ let compared = 0;
 for (const name of [...exports.map(camel), ...COMPOUND]) {
     if (NOT_CALLS.includes(name)) {
         assert.equal(typeof tmmcore[name], 'undefined', `${name} is on the module`);
+        assert.equal(typeof wasm[name], 'undefined', `${name} is on the instance`);
         continue;
     }
     assert.equal(typeof tmmcore[name], 'function', `${name} on the module`);
@@ -67,5 +70,5 @@ const ownCalls = Object.keys(wasm).filter(key =>
 for (const name of ownCalls) assert.ok(calls.has(name), `${name} on an instance has no kernel export`);
 
 console.log(`${exports.length} kernel exports; ${compared} calls the same on module and instance, `
-    + `${NOT_CALLS.length} exports run through ${COMPOUND.join(', ')}`);
+    + `${NOT_CALLS.length} handle operations`);
 console.log('PASS : parity');

@@ -35,6 +35,31 @@ stack = {"incident": 1.0,
 
 `n` may also be complex, `n + ik`, with `k` left out: `{"n": 2.35 + 0.0005j, "d": 58.5}`.
 
+## One spectrum
+
+For a single calculation, pass the stack above directly to `rta_spectrum`.
+
+```python
+import tmmcore
+
+wavelengths = [450, 550, 650]
+result = tmmcore.rta_spectrum(stack, wavelengths)
+print(result["R"], result["T"], result["A"])
+```
+
+## Trying different thicknesses
+
+If only the thicknesses change, you can prepare the wavelength grid and material data once. For example, try three thicknesses of the first layer while keeping the second layer at 94.2 nm.
+
+```python
+with tmmcore.prepare_rta_spectrum(stack, wavelengths) as band:
+    for d in [55, 58.5, 62]:
+        result = band.evaluate([d, 94.2])
+        print(d, result["R"])
+```
+
+Each call takes one thickness in nm per layer and returns fresh arrays. The [prepared spectrum](api.md#trying-different-thicknesses) keeps its own copy of the materials, wavelengths, angle and polarization. Prepare again if any of those change. For long grids you can pass `threads=4` to `evaluate`.
+
 ## A coated plate
 
 To include the bare back face of a 1 mm plate, use the glass as a layer and air as the exit medium. The detector collects the light returned by both faces. Mark the glass incoherent when its fringes are unresolved.

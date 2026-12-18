@@ -98,65 +98,93 @@ pub fn spectrum(
     angles_deg: &[f64],
     stack: &GridStack,
 ) -> Result<Spectrum, TmmError> {
-    let [s, p] = channels(
-        wavelengths_nm,
-        angles_deg,
-        stack,
-        [Polarization::S, Polarization::P],
-    )?;
-    Ok(Spectrum { s, p })
+    Ok(Band::new(wavelengths_nm, angles_deg, stack)?.spectrum())
 }
 
-/// One or both linear polarizations, in request order.
-pub(crate) fn channels<const N: usize>(
-    wavelengths_nm: &[f64],
-    angles_deg: &[f64],
-    stack: &GridStack,
-    polarizations: [Polarization; N],
-) -> Result<[PolarizedSpectrum; N], TmmError> {
-    validate_grid(wavelengths_nm, angles_deg, stack)?;
-    let n = wavelengths_nm.len();
-    let mut out = core::array::from_fn(|_| PolarizedSpectrum::with_capacity(n));
-    let mut i = 0;
-    while i < n {
-        #[cfg(target_arch = "x86_64")]
-        {
-            let chunk = crate::lanes::Chunk {
-                wavelengths_nm,
-                angles_deg,
-                stack,
-                start: i,
-            };
-            if let Some(rows) = crate::lanes::solve(&chunk, polarizations) {
-                for row in &rows {
-                    for (side, c) in out.iter_mut().zip(row) {
-                        side.push(c.rta);
-                    }
-                }
-                i += rows.len();
-                continue;
-            }
-        }
-        let angle_deg = if angles_deg.len() > 1 {
-            angles_deg[i]
-        } else {
-            angles_deg[0]
-        };
-        for (pol, side) in polarizations.into_iter().zip(&mut out) {
-            let layers = stack.layers.iter().map(|l| (l.index[i], l.thickness_nm));
-            let c = solve(
-                wavelengths_nm[i],
-                angle_deg,
-                pol,
-                stack.incident[i],
-                stack.substrate[i],
-                layers,
-            );
-            side.push(c.rta);
-        }
-        i += 1;
+/// One evaluation on a checked grid. Prepared spectra borrow the new
+/// thicknesses without copying or changing the sampled indices.
+pub(crate) struct Band<'a> {
+    pub wavelengths_nm: &'a [f64],
+    pub angles_deg: &'a [f64],
+    pub stack: &'a GridStack,
+    pub thicknesses_nm: Option<&'a [f64]>,
+}
+
+impl<'a> Band<'a> {
+    pub fn new(
+        wavelengths_nm: &'a [f64],
+        angles_deg: &'a [f64],
+        stack: &'a GridStack,
+    ) -> Result<Self, TmmError> {
+        validate_grid(wavelengths_nm, angles_deg, stack)?;
+        Ok(Self {
+            wavelengths_nm,
+            angles_deg,
+            stack,
+            thicknesses_nm: None,
+        })
     }
-    Ok(out)
+
+    pub fn angle(&self, i: usize) -> f64 {
+        self.angles_deg[if self.angles_deg.len() == 1 { 0 } else { i }]
+    }
+
+    pub fn layers(&self) -> impl Iterator<Item = (&GridLayer, f64)> {
+        self.stack.layers.iter().enumerate().map(|(i, layer)| {
+            let d = self
+                .thicknesses_nm
+                .map_or(layer.thickness_nm, |values| values[i]);
+            (layer, d)
+        })
+    }
+
+    pub fn spectrum(&self) -> Spectrum {
+        let [s, p] = self.channels([Polarization::S, Polarization::P]);
+        Spectrum { s, p }
+    }
+
+    /// One or both linear polarizations, in request order.
+    pub fn channels<const N: usize>(
+        &self,
+        polarizations: [Polarization; N],
+    ) -> [PolarizedSpectrum; N] {
+        let n = self.wavelengths_nm.len();
+        let mut out = core::array::from_fn(|_| PolarizedSpectrum::with_capacity(n));
+        let mut i = 0;
+        while i < n {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let chunk = crate::lanes::Chunk {
+                    band: self,
+                    start: i,
+                };
+                if let Some(rows) = crate::lanes::solve(&chunk, polarizations) {
+                    for row in &rows {
+                        for (side, c) in out.iter_mut().zip(row) {
+                            side.push(c.rta);
+                        }
+                    }
+                    i += rows.len();
+                    continue;
+                }
+            }
+            let angle_deg = self.angle(i);
+            for (pol, side) in polarizations.into_iter().zip(&mut out) {
+                let layers = self.layers().map(|(l, d)| (l.index[i], d));
+                let c = solve(
+                    self.wavelengths_nm[i],
+                    angle_deg,
+                    pol,
+                    self.stack.incident[i],
+                    self.stack.substrate[i],
+                    layers,
+                );
+                side.push(c.rta);
+            }
+            i += 1;
+        }
+        out
+    }
 }
 
 /// The checks every grid call makes: list lengths, finite wavelengths, angles and

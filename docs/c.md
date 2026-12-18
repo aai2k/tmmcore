@@ -48,6 +48,28 @@ When a film absorbs or the wave becomes evanescent, the kernel switches to compl
 
 For a stack with incoherent layers, call `tmm_rta_mixed` or `tmm_rta_spectrum_mixed`. After `N`, pass an array of `N` doubles in layer order. Use `0.0` for a coherent layer and `1.0` for an incoherent one. Any other value makes every output NaN. Passing `NULL` treats all layers as coherent. Invalid polarization codes give NaN in `tmm_rta_mixed` and `tmm_rta_spectrum_polarized`.
 
+## Trying different thicknesses
+
+If you already have the packed arrays, you can keep calling `tmm_rta_spectrum` with a different `thick` array. Use [`tmm_prepare_rta_spectrum`](api.md#trying-different-thicknesses) when you want the kernel to own a copy of the fixed inputs. One handle can serve concurrent evaluations with separate output buffers. Release the handle after they finish.
+
+For example, try two thicknesses for a single film. Include `<stdio.h>` for `printf`. Here the six output arrays each hold `nLam` doubles. Read the results before the next call overwrites them.
+
+```c
+tmm_prepared_rta_spectrum *band = tmm_prepare_rta_spectrum(
+    lambdas, nLam, &angle_deg, 1, n0arr, nsarr, matNK, 1, NULL);
+if (!band) return 1;
+double trials[] = {90, 100};
+for (int i = 0; i < 2; ++i) {
+    if (!tmm_prepared_rta_spectrum_evaluate(band, &trials[i], 1, 1,
+                                            Rs, Ts, As, Rp, Tp, Ap)) {
+        tmm_prepared_rta_spectrum_free(band);
+        return 1;
+    }
+    printf("%g nm, first wavelength R = %g\n", trials[i], (Rs[0] + Rp[0]) / 2);
+}
+tmm_prepared_rta_spectrum_free(band);
+```
+
 ## Threads for one spectrum
 
 The ordinary spectrum calls run on the calling thread. To split a grid into ranges, use [`tmm_rta_spectrum_threaded`](api.md#rtaspectrum) with a positive thread limit, including the caller. For both polarizations at a single angle with four threads, use

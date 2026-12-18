@@ -8,6 +8,8 @@ keyword options:
     rta, rta_spectrum                           R, T and A
     rta_mixed, rta_spectrum_mixed               R, T and A with a separate mask of incoherent layers
     rta_spectrum_polarized                      coherent R, T and A for one polarization
+    prepare_rta_spectrum                        reuse a wavelength grid and indices for new thicknesses
+    prepare_rta_spectrum_mixed                  same with a separate mask of incoherent layers
     coefficients                               complex r and t, incident admittance and R, T and A
     interface_admittances                      admittance at every interface and each layer's phase
     field_profile                              electric field intensity against depth
@@ -27,8 +29,9 @@ keyword options:
     tmmcore.rta_spectrum(stack, numpy.linspace(400, 800, 401))["R"]
 
 A layer is {"n", "k", "d"} with d in nm, ñ = n + ik, k optional; n may be
-complex instead. In rta and rta_spectrum, set "incoherent": True on a layer
-to sum the passes through it in intensity. The mixed calls take a separate
+complex instead. In rta, rta_spectrum and prepare_rta_spectrum, set
+"incoherent": True on a layer to sum the passes through it in intensity.
+The mixed calls take a separate
 list of booleans, one per layer, after the stack. All other calls require
 coherent layers. `angle` is the angle of incidence in degrees from the normal,
 0 when left out. `pol` is "s", "p" or "avg" (the default, the mean of the two)
@@ -69,9 +72,11 @@ from .phase import (
     coefficient_thickness_jets, omega_from_lambda_nm, phase, phase_jacobian, phase_jacobian_spectrum, phase_spectrum,
 )
 from .rta import rta, rta_mixed, rta_spectrum, rta_spectrum_mixed, rta_spectrum_polarized
+from .prepared import PreparedRtaSpectrum, prepare_rta_spectrum, prepare_rta_spectrum_mixed
 
 __all__ = [
     "rta", "rta_spectrum", "rta_mixed", "rta_spectrum_mixed", "rta_spectrum_polarized",
+    "PreparedRtaSpectrum", "prepare_rta_spectrum", "prepare_rta_spectrum_mixed",
     "coefficients", "interface_admittances", "field_profile",
     "jacobian", "jacobian_spectrum", "hessian", "hessian_spectrum",
     "needle_scan", "needle_scan_spectrum",

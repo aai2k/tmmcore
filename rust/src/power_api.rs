@@ -73,8 +73,7 @@ pub fn rta(stack: &Stack<'_>, wavelength_nm: f64, options: RtaOptions) -> Result
 /// across the gap. To model evanescent coupling through a thin gap use `false`.
 /// The s and p powers are combined only after all internal reflections.
 ///
-/// Only this call and [`rta_spectrum_mixed`] accept incoherent layers. An
-/// all-false mask gives [`rta`].
+/// An all-false mask gives [`rta`].
 pub fn rta_mixed(
     stack: &Stack<'_>,
     incoherent: &[bool],
@@ -130,7 +129,8 @@ pub fn rta_spectrum_polarized(
     polarization: Polarization,
 ) -> Result<PolarizedSpectrum, TmmError> {
     let grid = PowerGrid::new(stack, wavelengths_nm.len(), angle_deg)?;
-    let [side] = spectrum::channels(wavelengths_nm, grid.angles(), &grid.stack, [polarization])?;
+    let band = spectrum::Band::new(wavelengths_nm, grid.angles(), &grid.stack)?;
+    let [side] = band.channels([polarization]);
     Ok(side)
 }
 
@@ -150,11 +150,12 @@ pub fn rta_spectrum_mixed(
         return rta_spectrum(stack, wavelengths_nm, options);
     }
     let grid = PowerGrid::new(stack, wavelengths_nm.len(), options.angle_deg)?;
-    let result = mixed::spectrum(&grid, incoherent, wavelengths_nm)?;
+    let band = spectrum::Band::new(wavelengths_nm, grid.angles(), &grid.stack)?;
+    let result = mixed::spectrum(&band, incoherent);
     Ok(select_spectrum(result, options.polarization))
 }
 
-fn select_spectrum(result: Spectrum, polarization: PowerPolarization) -> RtaSpectrum {
+pub(crate) fn select_spectrum(result: Spectrum, polarization: PowerPolarization) -> RtaSpectrum {
     let rta = match polarization {
         PowerPolarization::S => result.s.clone(),
         PowerPolarization::P => result.p.clone(),

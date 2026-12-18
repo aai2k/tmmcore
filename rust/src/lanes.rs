@@ -15,27 +15,17 @@ use crate::layer::{
     Incidence, MAX_IM_DELTA, admittance, at_critical_angle, incident_cos_theta, layer_phase,
     snell_cos_theta, substrate_vector,
 };
-use crate::spectrum::GridStack;
+use crate::spectrum::Band;
 use crate::stack::{Coefficients, Product, finish};
 use num_complex::Complex64;
 
 /// The wavelengths of a grid from `start`, as a chunk sees them.
 pub(crate) struct Chunk<'a> {
-    pub wavelengths_nm: &'a [f64],
-    pub angles_deg: &'a [f64],
-    pub stack: &'a GridStack,
+    pub band: &'a Band<'a>,
     pub start: usize,
 }
 
 impl Chunk<'_> {
-    fn angle(&self, i: usize) -> f64 {
-        if self.angles_deg.len() > 1 {
-            self.angles_deg[i]
-        } else {
-            self.angles_deg[0]
-        }
-    }
-
     /// At normal incidence the cosine is one and both admittances equal the index
     /// (Macleod, 5th ed., p. 339, Eqs. 9.5-9.7). Keep the general arithmetic if
     /// Snell's divisor can vanish or multiplication and division can differ in
@@ -47,10 +37,11 @@ impl Chunk<'_> {
                 .iter()
                 .all(|n| n.re > 0.0 && n.im.is_sign_positive() && n.norm_sqr() > 0.0)
         };
-        range.clone().all(|i| self.angle(i) == 0.0)
-            && ordinary(&self.stack.incident)
-            && ordinary(&self.stack.substrate)
-            && self.stack.layers.iter().all(|layer| ordinary(&layer.index))
+        let stack = self.band.stack;
+        range.clone().all(|i| self.band.angle(i) == 0.0)
+            && ordinary(&stack.incident)
+            && ordinary(&stack.substrate)
+            && stack.layers.iter().all(|layer| ordinary(&layer.index))
     }
 }
 
@@ -61,7 +52,7 @@ pub(crate) fn solve<const N: usize>(
     chunk: &Chunk<'_>,
     polarizations: [Polarization; N],
 ) -> Option<Vec<[Coefficients; N]>> {
-    let left = chunk.wavelengths_nm.len() - chunk.start;
+    let left = chunk.band.wavelengths_nm.len() - chunk.start;
     if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: the processor has AVX2, checked above.
         return unsafe { avx2::chunk(chunk, polarizations) }.map(Vec::from);
@@ -445,10 +436,10 @@ macro_rules! kernel {
             polarizations: [Polarization; N],
         ) -> Option<[[Coefficients; N]; W]> {
             let at = |l: usize| chunk.start + l;
-            let stack = chunk.stack;
-            let wavelengths: [f64; W] = core::array::from_fn(|l| chunk.wavelengths_nm[at(l)]);
+            let stack = chunk.band.stack;
+            let wavelengths: [f64; W] = core::array::from_fn(|l| chunk.band.wavelengths_nm[at(l)]);
             let incidence: [Incidence; W] =
-                core::array::from_fn(|l| Incidence::new(chunk.angle(at(l))));
+                core::array::from_fn(|l| Incidence::new(chunk.band.angle(at(l))));
             let n0: [Complex64; W] = core::array::from_fn(|l| stack.incident[at(l)]);
             let ns: [Complex64; W] = core::array::from_fn(|l| stack.substrate[at(l)]);
             let cosines: [(Complex64, Complex64); W] = core::array::from_fn(|l| {
@@ -473,8 +464,7 @@ macro_rules! kernel {
             let mut matrices = [identity(); N];
             let mut scales = [[Product::new(); W]; N];
             let rays = Rays::new(&wavelengths, &n0, &incidence);
-            for layer in &stack.layers {
-                let d = layer.thickness_nm;
+            for (layer, d) in chunk.band.layers() {
                 // Not positive, NaN included: the layer is absent.
                 if d.is_nan() || d <= 0.0 {
                     continue;
@@ -802,7 +792,7 @@ mod sse2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spectrum::{GridLayer, spectrum};
+    use crate::spectrum::{GridLayer, GridStack, spectrum};
     use crate::stack::solve;
 
     /// Every number of a result, as bits, so that a difference in the last place shows.
@@ -822,11 +812,11 @@ mod tests {
     }
 
     fn point(chunk: &Chunk<'_>, i: usize, pol: Polarization) -> Coefficients {
-        let stack = chunk.stack;
+        let stack = chunk.band.stack;
         let layers = stack.layers.iter().map(|l| (l.index[i], l.thickness_nm));
         solve(
-            chunk.wavelengths_nm[i],
-            chunk.angle(i),
+            chunk.band.wavelengths_nm[i],
+            chunk.band.angle(i),
             pol,
             stack.incident[i],
             stack.substrate[i],
@@ -968,9 +958,7 @@ mod tests {
         for (name, (wavelengths, angles, stack)) in cases() {
             for start in 0..wavelengths.len() {
                 let chunk = Chunk {
-                    wavelengths_nm: &wavelengths,
-                    angles_deg: &angles,
-                    stack: &stack,
+                    band: &Band::new(&wavelengths, &angles, &stack).unwrap(),
                     start,
                 };
                 let left = wavelengths.len() - start;
@@ -1028,9 +1016,7 @@ mod tests {
                 };
                 let got = spectrum(&wavelengths[..n], &angles, &cut).unwrap();
                 let chunk = Chunk {
-                    wavelengths_nm: &wavelengths[..n],
-                    angles_deg: &angles,
-                    stack: &cut,
+                    band: &Band::new(&wavelengths[..n], &angles, &cut).unwrap(),
                     start: 0,
                 };
                 for i in 0..n {
@@ -1061,9 +1047,7 @@ mod tests {
     fn the_thick_case_reaches_the_held_back_and_rescaled_products() {
         let (wavelengths, angles, stack) = cases().swap_remove(4).1;
         let chunk = Chunk {
-            wavelengths_nm: &wavelengths,
-            angles_deg: &angles,
-            stack: &stack,
+            band: &Band::new(&wavelengths, &angles, &stack).unwrap(),
             start: 0,
         };
         let c = point(&chunk, 0, Polarization::S);

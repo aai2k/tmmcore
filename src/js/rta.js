@@ -8,7 +8,7 @@ import {
     incidentCosTheta, layerLogScale, layerAdmittance, layerMatrix, substrateVector, transmittedFlux,
     layerAbsorptance, cmulInto, cdivInto, phaseInto, atCriticalAngle,
 } from './primitives.js';
-import { checkLayerKeys, thetaAt, layersAt } from './stack.js';
+import { checkLayerKeys, thetaAt, layersAt, gridFromChecked } from './stack.js';
 import { mixedPower } from './incoherent.js';
 
 // ── Core TMM for one wavelength ───────────────────────────────────────────────
@@ -246,4 +246,29 @@ export function rtaSpectrumKernel(grid) {
         out.Rp[i] = p.R; out.Tp[i] = p.T; out.Ap[i] = p.A;
     }
     return out;
+}
+
+// Keep all the flags in the snapshot. Only positive-thickness spacers
+// split the film stack in a particular evaluation.
+function activeMask(flags, thick) {
+    if (!flags) return;
+    let active;
+    for (let i = 0; i < flags.length; ++i) {
+        if (flags[i] && thick[i] > 0) {
+            active ??= new Float64Array(flags.length);
+            active[i] = 1;
+        }
+    }
+    return active;
+}
+
+export function prepareRtaSpectrumKernel(grid) {
+    const fixed = gridFromChecked(grid, grid.lambdas.length);
+    const { lambdas, theta_deg } = grid;
+    return {
+        evaluate(thick) {
+            const incoherent = activeMask(fixed.incoherent, thick);
+            return rtaSpectrumKernel({ ...fixed, lambdas, theta_deg, thick, incoherent });
+        },
+    };
 }

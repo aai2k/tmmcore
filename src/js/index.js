@@ -27,7 +27,7 @@
  * MIT licensed.
  */
 
-import { rtaKernel, rtaSpectrumKernel, rtaSpectrumPolarizedKernel } from './rta.js';
+import { rtaKernel, rtaSpectrumKernel, prepareRtaSpectrumKernel, rtaSpectrumPolarizedKernel } from './rta.js';
 import {
     tmmThicknessJacobian as jacobianKernel,
     tmmThicknessHessian as hessianKernel,
@@ -49,6 +49,7 @@ import { pointStack, gridStack, pairOf, pairsOver } from './stack.js';
 
 export const {
     rta, rtaSpectrum, rtaMixed, rtaSpectrumMixed, rtaSpectrumPolarized,
+    prepareRtaSpectrum, prepareRtaSpectrumMixed,
     jacobian, jacobianSpectrum,
     hessian, hessianSpectrum,
     needleScan, needleScanSpectrum,
@@ -71,6 +72,7 @@ export const {
     phaseJacobian: (lambda, theta, pol, { n0Jet, nsJet, layers }, sine) =>
         phaseJacobianKernel(lambda, theta, pol, n0Jet, nsJet, layers, { sinTheta0Jet: sine }),
     rtaSpectrum: rtaSpectrumKernel,
+    prepareRtaSpectrum: prepareRtaSpectrumKernel,
     rtaSpectrumPolarized: rtaSpectrumPolarizedKernel,
     jacobianSpectrum: jacobianSpectrumKernel,
     hessianSpectrum: hessianSpectrumKernel,

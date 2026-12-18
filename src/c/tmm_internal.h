@@ -175,7 +175,7 @@ typedef struct {
  * [layer][λ][re, im]. */
 static inline void layers_at(const grid_layout *g, int li, double *layers) {
     for (int k = 0; k < g->N; k++) {
-        long base = ((long)k * g->nLam + li) * 2;
+        size_t base = ((size_t)k * g->nLam + li) * 2;
         layers[3 * k + 0] = g->matNK[base + 0];
         layers[3 * k + 1] = g->matNK[base + 1];
         layers[3 * k + 2] = g->thick[k];

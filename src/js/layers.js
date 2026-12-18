@@ -19,7 +19,7 @@ export function checkLayerKeys(layers, indexKey, thicknessKey, allowIncoherent =
             throw new TypeError(`layer ${i} needs {${indexKey}, ${thicknessKey}}`);
         }
         if (!allowIncoherent && 'incoherent' in layer) {
-            throw new TypeError(`layer ${i} has 'incoherent'; only rta and rtaSpectrum take incoherent layers`);
+            throw new TypeError(`layer ${i} has 'incoherent'; use rta, rtaSpectrum or prepareRtaSpectrum for incoherent layers`);
         }
     }
 }
@@ -49,7 +49,7 @@ export function stackLayers(stack) {
 
 // Read the original stack so getters and inherited properties go through
 // the same checks as in rta. Only the kernel's private copy gets the mask.
-export function withIncoherentMask(readStack) {
+export function withIncoherentMask(readStack, keepInactive = false) {
     return ({ stack, incoherent }, nLam) => {
         const media = readStack(stack, nLam);
         const { layers } = stack;
@@ -60,7 +60,7 @@ export function withIncoherentMask(readStack) {
             if ('incoherent' in layer) {
                 throw new TypeError(`layer ${i} has 'incoherent'; use either layer flags or a separate mask`);
             }
-            if (incoherent[i] && layer.d > 0) {
+            if (incoherent[i] && (keepInactive || layer.d > 0)) {
                 media.incoherent ??= new Float64Array(layers.length);
                 media.incoherent[i] = 1;
             }

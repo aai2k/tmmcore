@@ -71,6 +71,7 @@ Pass one wavelength in nm for a point calculation, or an array of wavelengths fo
 | [`rta`, `rtaSpectrum`](#r-t-and-a) | `rta`, `rta_spectrum` | `tmm_rta`, `tmm_rta_spectrum` | `rta`, `rta_spectrum` | R, T and A |
 | [`rtaSpectrumPolarized`](#rtaspectrumpolarized) | `rta_spectrum_polarized` | `tmm_rta_spectrum_polarized` | `rta_spectrum_polarized` | R, T and A for just s or p |
 | [`rtaMixed`, `rtaSpectrumMixed`](#incoherent-layers) | `rta_mixed`, `rta_spectrum_mixed` | `tmm_rta_mixed`, `tmm_rta_spectrum_mixed` | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with incoherent layers |
+| [`prepareRtaSpectrum`, `prepareRtaSpectrumMixed`](#trying-different-thicknesses) | `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | `tmm_prepare_rta_spectrum` | `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | Reusable spectrum for varying layer thicknesses |
 | [`coefficients`](#amplitudes-and-fields) | `coefficients` | `tmm_coefficients` | `coefficients` | Complex r and t, R, T and A |
 | [`interfaceAdmittances`](#amplitudes-and-fields) | `interface_admittances` | `tmm_interface_admittances` | `interface_admittances` | Surface admittance at every interface |
 | [`fieldProfile`](#amplitudes-and-fields) | `field_profile` | `tmm_field_profile` | `field_profile` | Electric field intensity through the coating |
@@ -288,6 +289,76 @@ R, T and A over a wavelength grid, s and p in one pass.
     `rta_spectrum(&stack, wavelengths_nm, options)` returns `RtaSpectrum`. Its `rta` field holds the requested channels, and `s` and `p` hold the individual polarizations. Use `GridValues` for the indices and the angle.
 
 **Returns** `R`, `T` and `A` for the `pol` asked, and the s and p values they come from: `Rs`, `Ts`, `As`, `Rp`, `Tp` and `Ap`.
+
+### Trying different thicknesses
+
+For one spectrum use [`rtaSpectrum`](#rtaspectrum) directly. When an optimizer or a tolerance study changes only the thicknesses, you can prepare the grid and indices once. Preparation copies the wavelengths, angles, media, layer indices and any [incoherent layer flags](#incoherent-layers). Later edits to the inputs leave this copy unchanged.
+
+Each evaluation takes a **complete set of thicknesses in nm**, one per layer starting at the incident side. These replace the original thicknesses for that call. A marked layer at zero thickness becomes incoherent again when you give it a positive thickness. Results have the same channels and wavelength order as the ordinary spectrum call. Later evaluations leave earlier results intact when you use separate output buffers.
+
+The examples use a stack with two layers and try different thicknesses of the first layer.
+
+=== "JavaScript and WebAssembly"
+
+    ```js
+    import { prepareRtaSpectrum } from 'tmmcore';
+
+    const band = prepareRtaSpectrum(stack, wavelengths, { angle: 45 });
+    try {
+        for (const d of [55, 58.5, 62]) {
+            const { R, T, A } = band.evaluate([d, 94.2]);
+            console.log(d, R, T, A);
+        }
+    } finally {
+        band.free();
+    }
+    ```
+
+    On a WebAssembly instance call `kernel.prepareRtaSpectrum(stack, wavelengths, options)`. For a separate mask use `prepareRtaSpectrumMixed(stack, incoherent, wavelengths, options)`. Options are the same as for `rtaSpectrum`.
+
+=== "Python"
+
+    ```python
+    with tmmcore.prepare_rta_spectrum(stack, wavelengths, angle=45) as band:
+        for d in [55, 58.5, 62]:
+            result = band.evaluate([d, 94.2])
+            print(d, result["R"], result["T"], result["A"])
+    ```
+
+    `prepare_rta_spectrum(stack, wavelengths, *, angle=0.0, pol="avg")` returns a `PreparedRtaSpectrum`. For a separate mask use `prepare_rta_spectrum_mixed(stack, incoherent, wavelengths, *, angle=0.0, pol="avg")`. A `with` block calls `close()` on exit.
+
+    `evaluate(thicknesses, *, threads=1)` accepts a list or a one-dimensional NumPy array. A contiguous float64 array avoids conversion. Set [`threads`](python.md#threads-for-one-spectrum) for each evaluation independently.
+
+=== "Rust"
+
+    ```rust
+    use tmmcore::{GridValues, RtaOptions, prepare_rta_spectrum};
+
+    let options = RtaOptions { angle_deg: GridValues::Constant(45.0), ..Default::default() };
+    let band = prepare_rta_spectrum(&stack, &wavelengths_nm, options)?;
+    for d in [55.0, 58.5, 62.0] {
+        let result = band.evaluate(&[d, 94.2])?;
+        println!("{d} nm, R = {:?}", result.rta.reflectance);
+    }
+    ```
+
+    `prepare_rta_spectrum_mixed(&stack, &incoherent, &wavelengths_nm, options)?` accepts a boolean mask. Both constructors return an owned `PreparedRtaSpectrum` on success. Its `evaluate` method takes `&[f64]` and returns `Result<RtaSpectrum, TmmError>`.
+
+=== "C"
+
+    ```c
+    tmm_prepared_rta_spectrum *tmm_prepare_rta_spectrum(
+        const double *lambdas, int nLam, const double *theta_deg, int nTheta,
+        const double *n0arr, const double *nsarr, const double *matNK, int N,
+        const double *incoherent);
+    int tmm_prepared_rta_spectrum_evaluate(
+        const tmm_prepared_rta_spectrum *handle, const double *thick, int N, int threads,
+        double *outRs, double *outTs, double *outAs,
+        double *outRp, double *outTp, double *outAp);
+    void tmm_prepared_rta_spectrum_free(tmm_prepared_rta_spectrum *handle);
+    ```
+
+    Use the [ordinary spectrum layout](c.md#a-spectrum). Pass `NULL` for a coherent stack or an array of `N` mask values. Creation returns `NULL` for invalid dimensions, an invalid mask or allocation failure. Supply `N` thicknesses, a positive [thread limit](c.md#threads-for-one-spectrum) and six separate buffers of `nLam` doubles. Evaluation returns the number of wavelength ranges used, or zero on failure. Free the handle after the last call.
 
 ### `rtaSpectrumPolarized`
 
@@ -1299,7 +1370,7 @@ An instance is not shared between threads, since there is no shared memory. Each
 | `jetConstant` … `jetIsFinite`, `wavelengthOmegaJet`, `omegaFromLambdaNm` | the jet arithmetic |
 | `hasHessian()`, `hasPhase()`, `hasPhaseJacobianSpectrum()`, `hasGrowingKernels()`, `hasGrowingEval()` | always `true`: a module missing a kernel is refused when it loads |
 
-If the WebAssembly heap is exhausted, a call that cannot allocate memory for its arguments and results throws `Error('tmmWasm: malloc failed')`; the one-wavelength calls reuse theirs from call to call and need more only for a larger stack. A kernel that cannot allocate its own working state writes `NaN` to every output instead: numbers and arrays come back `NaN`, and `phase` and `phaseJacobian` return `null` for both coefficients. `depositionSpectra` and `growingStack` throw.
+If the WebAssembly heap is exhausted, a call that cannot allocate memory for its arguments and results throws `Error('tmmWasm: malloc failed')`. The one-wavelength calls reuse their buffers and need more memory only for a larger stack. If the kernel runs out of working memory, most calls return `NaN` for every output. The exceptions are `phase` and `phaseJacobian`, which return `null` for both coefficients, and `depositionSpectra`, `growingStack`, prepared spectrum creation and `evaluate`, which throw.
 
 ### Loading
 

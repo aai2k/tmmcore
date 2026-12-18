@@ -18,10 +18,11 @@
 
 import { stackCalls } from '../js/calls.js';
 import { checkedStack, pairOf } from '../js/stack.js';
+import { prepareRtaSpectrumKernel } from '../js/rta.js';
 import { memoryMethods } from './memory.js';
 import { wasmJetCalls } from './jet.js';
 import { opticsKernels } from './optics.js';
-import { rtaMethods, rtaSpectrumWasm } from './rta.js';
+import { rtaMethods, rtaSpectrumWasm, prepareRtaSpectrumWasm } from './rta.js';
 import {
     derivativeMethods, jacobianSpectrumWasm, hessianSpectrumWasm, needleScanSpectrumWasm,
 } from './derivatives.js';
@@ -88,6 +89,9 @@ function wasmKernels(wasm) {
             wasm._coefficientPhaseThicknessDerivatives(coefficientJet, thicknessJets),
         rtaSpectrum: grid => rtaSpectrumWasm(wasm, grid),
         rtaSpectrumPolarized: (grid, pol) => rtaSpectrumWasm(wasm, grid, code(pol)),
+        prepareRtaSpectrum: wasm._tmm_prepare_rta_spectrum
+            ? grid => prepareRtaSpectrumWasm(wasm, grid)
+            : prepareRtaSpectrumKernel,
         jacobianSpectrum: (grid, pol) => jacobianSpectrumWasm(wasm, grid, code(pol)),
         hessianSpectrum: (grid, pol) => hessianSpectrumWasm(wasm, grid, code(pol)),
         needleScanSpectrum: (grid, pol, { candidates, fractions }) =>
@@ -102,8 +106,12 @@ function wasmKernels(wasm) {
     };
 }
 
-// Every kernel export of the C kernel. Each is bound as `_<name>` on the
-// instance; a module missing any of them is refused.
+// A cached 0.6.0 module has none of the handle functions. Keep its ordinary
+// calls on WASM and use JS for preparation. Reject incomplete handle APIs.
+const PREPARED_EXPORTS = [
+    'tmm_prepare_rta_spectrum', 'tmm_prepared_rta_spectrum_evaluate', 'tmm_prepared_rta_spectrum_free',
+];
+
 const KERNEL_EXPORTS = [
     'tmm_rta', 'tmm_rta_spectrum', 'tmm_rta_spectrum_polarized', 'tmm_rta_mixed', 'tmm_rta_spectrum_mixed',
     'tmm_coefficients', 'tmm_interface_admittances', 'tmm_field_profile',
@@ -137,12 +145,14 @@ export class TmmWasmInstance {
         this.memory = ex.memory;
         this.malloc = ex.malloc || ex._malloc;
         this.free = ex.free || ex._free;
-        const missing = KERNEL_EXPORTS.filter(name => typeof ex[name] !== 'function');
+        const names = PREPARED_EXPORTS.some(name => name in ex)
+            ? KERNEL_EXPORTS.concat(PREPARED_EXPORTS) : KERNEL_EXPORTS;
+        const missing = names.filter(name => typeof ex[name] !== 'function');
         if (!this.malloc || !this.free) missing.push('malloc/free');
         if (missing.length) {
             throw new Error(`tmmWasm: exports missing from module: ${missing.join(', ')}`);
         }
-        for (const name of KERNEL_EXPORTS) this[`_${name}`] = ex[name];
+        for (const name of names) this[`_${name}`] = ex[name];
         this._scratchPtr = 0;   // persistent per-call scratch arena (lazy)
         this._scratchN = 0;
         const calls = stackCalls(wasmKernels(this));

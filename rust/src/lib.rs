@@ -7,6 +7,8 @@
 //! a constant or one sample per wavelength. For a plate or several thick
 //! layers, use [`rta_mixed`] or [`rta_spectrum_mixed`]. For one linear
 //! polarization of a coherent band, use [`rta_spectrum_polarized`].
+//! For repeated calculations with different thicknesses, start with
+//! [`prepare_rta_spectrum`] or [`prepare_rta_spectrum_mixed`].
 //!
 //! [`jacobian`], [`hessian`] and [`needle_scan`] give exact thickness
 //! derivatives. [`phase`] and [`phase_jacobian`] use [`Jet`] for the
@@ -64,6 +66,7 @@ mod mixed;
 mod phase;
 mod phase_api;
 mod power_api;
+mod prepared;
 mod spectrum;
 mod stack;
 
@@ -98,6 +101,7 @@ pub use power_api::{
     jacobian_spectrum, needle_scan, needle_scan_spectrum, rta, rta_mixed, rta_spectrum,
     rta_spectrum_mixed, rta_spectrum_polarized,
 };
+pub use prepared::{PreparedRtaSpectrum, prepare_rta_spectrum, prepare_rta_spectrum_mixed};
 pub use spectrum::{GridLayer, GridStack, PolarizedSpectrum, Spectrum, spectrum};
 pub use stack::{Coefficients, Layer, Polarization, Rta, Stack, coefficients};
 

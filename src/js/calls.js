@@ -5,6 +5,8 @@
  *   rta, rtaSpectrum                       R, T and A
  *   rtaMixed, rtaSpectrumMixed             same with a boolean per layer after the stack
  *   rtaSpectrumPolarized                   coherent spectrum for one polarization only
+ *   prepareRtaSpectrum                     reuse a wavelength grid with new thicknesses
+ *   prepareRtaSpectrumMixed                same with a boolean per layer after the stack
  *   jacobian, jacobianSpectrum             with their thickness derivatives
  *   hessian, hessianSpectrum               and the second derivatives
  *   needleScan, needleScanSpectrum         their derivatives for a thin layer inserted
@@ -15,7 +17,7 @@
  *   growingStack                           a layer growing on the stack, over a grid
  *
  * The stack is { incident, substrate, layers: [{ n, k, d }] } (stack.js).
- * rta and rtaSpectrum also take incoherent: true for a thick layer.
+ * rta, rtaSpectrum and prepareRtaSpectrum also take incoherent: true for a thick layer.
  * `angle` is the angle of incidence in degrees, 0 when left out; a Spectrum
  * call also takes one angle per wavelength. `pol` is 's', 'p' or 'avg' in the
  * R/T, derivative and needle calls, 'avg' when left out, which is the mean of
@@ -44,10 +46,11 @@
 
 import {
     readWavelength, readWavelengths, readAngle, readRtaPol, readPhasePol, readSine, atNormalIncidence, readFractions,
-    readThicknesses, readThickness, fieldIntervals, requireJet,
+    readThicknesses, readThickness, readLayerThicknesses, fieldIntervals, requireJet,
 } from './options.js';
 import {
     readIndex, readCandidates, pairOf, pairsOver, pointStack, pointJetStack, gridJetStack, listed,
+    checkedStack, copyGridCoordinates,
 } from './stack.js';
 import { withIncoherentMask } from './layers.js';
 
@@ -192,6 +195,33 @@ function mean(s, p) {
 
 const polarized = (pol, run) => (pol === 'avg' ? mean(run('s'), run('p')) : run(pol));
 
+function powerResult(pol, both) {
+    const pick = key => pol === 'avg' ? mean(both[key + 's'], both[key + 'p']) : both[key + pol].slice();
+    return { R: pick('R'), T: pick('T'), A: pick('A'), ...both };
+}
+
+function preparedHandle(prepare, { grid, pol }) {
+    const count = grid.layers.length;
+    let handle = prepare(copyGridCoordinates(grid));
+    function live() {
+        if (!handle) throw new Error('tmmcore: prepared spectrum already freed');
+    }
+    return {
+        evaluate(thicknesses) {
+            live();
+            const thick = readLayerThicknesses(thicknesses, count);
+            // A thickness getter may have called free().
+            live();
+            return powerResult(pol, handle.evaluate(thick));
+        },
+        free() {
+            const release = handle;
+            handle = null;
+            release?.free?.();
+        },
+    };
+}
+
 // Derivatives at one wavelength as Float64Arrays: the JavaScript kernels build
 // plain arrays; the WebAssembly ones return copies out of kernel memory, kept
 // as they are.
@@ -242,6 +272,7 @@ function needleGrid({ base, gaps, intra }, N) {
  *   needleScan                 (λ, θ, pol, kernels.pointStack(stack), { candidates, fractions })
  *   phase, phaseJacobian       (λ, θ, pol, { n0Jet, nsJet, layers: [{ nJet, d }] }, sine)
  *   rtaSpectrum                (grid), s and p together
+ *   prepareRtaSpectrum         (checked grid), returning a handle for evaluate(thicknesses)
  *   rtaSpectrumPolarized       (grid, pol), s or p alone
  *   jacobianSpectrum, hessianSpectrum, phaseSpectrum, phaseJacobianSpectrum   (grid, pol)
  *   needleScanSpectrum         (grid, pol, { candidates, fractions })
@@ -278,7 +309,7 @@ export function stackCalls(kernels) {
     // A phase grid with the incident sine, when the call is given one.
     const phaseGrid = kernel => (grid, side, sine) => kernel(sine ? { ...grid, sinJets: sine } : grid, side);
 
-    // Only the two power calls allow a layer marked incoherent.
+    // Power calls allow a layer marked incoherent.
     const powerPoint = stack => kernels.pointStack(stack, true);
     const powerGrid = (stack, nLam) => kernels.gridStack(stack, nLam, true);
     const maskedPoint = atOne(readRtaOptions, withIncoherentMask(powerPoint), kernels.rta);
@@ -286,11 +317,15 @@ export function stackCalls(kernels) {
     // R, T and A of the polarization asked, and of s and p.
     const powerSpectrum = readMedia => (stack, wavelengths, options = {}) => {
         const { pol, grid } = gridOf(stack, wavelengths, options, readRtaOptions, readMedia);
-        const both = kernels.rtaSpectrum(grid);
-        const pick = (s, p) => (pol === 'avg' ? mean(s, p) : (pol === 's' ? s : p).slice());
-        return { R: pick(both.Rs, both.Rp), T: pick(both.Ts, both.Tp), A: pick(both.As, both.Ap), ...both };
+        return powerResult(pol, kernels.rtaSpectrum(grid));
     };
     const maskedGrid = powerSpectrum(withIncoherentMask(powerGrid));
+
+    // A layer with d = 0 at preparation can become a thick layer later.
+    const allLayers = (stack, nLam) => checkedStack(stack, nLam, true, true);
+    const prepareGrid = readMedia => (stack, wavelengths, options = {}) =>
+        preparedHandle(kernels.prepareRtaSpectrum, gridOf(stack, wavelengths, options, readRtaOptions, readMedia));
+    const prepareMasked = prepareGrid(withIncoherentMask(allLayers, true));
 
     return {
         rta: atOne(readRtaOptions, powerPoint, kernels.rta),
@@ -300,6 +335,9 @@ export function stackCalls(kernels) {
             maskedPoint({ stack, incoherent }, wavelength, options),
         rtaSpectrumMixed: (stack, incoherent, wavelengths, options = {}) =>
             maskedGrid({ stack, incoherent }, wavelengths, options),
+        prepareRtaSpectrum: prepareGrid(allLayers),
+        prepareRtaSpectrumMixed: (stack, incoherent, wavelengths, options = {}) =>
+            prepareMasked({ stack, incoherent }, wavelengths, options),
         jacobian: atOne(readRtaOptions, kernels.pointStack,
             (...args) => derivativeResult(kernels.jacobian(...args), true)),
         jacobianSpectrum: overGrid(readRtaOptions, kernels.gridStack,

@@ -358,3 +358,30 @@ void tmm_rta_spectrum(const double *lambdas, int nLam,
     tmm_rta_spectrum_mixed(lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, thick, N, NULL,
                            outRs, outTs, outAs, outRp, outTp, outAp);
 }
+
+#include "rta_prepared.h"
+
+TMM_EXPORT("tmm_prepare_rta_spectrum")
+prepared_spectrum *tmm_prepare_rta_spectrum(
+    const double *lambdas, int nLam, const double *theta_deg, int nTheta,
+    const double *n0arr, const double *nsarr, const double *matNK, int N,
+    const double *incoherent) {
+    const grid_layout g = { lambdas, nLam, theta_deg, nTheta, n0arr, nsarr, matNK, NULL, N };
+    return prepared_snapshot(g, incoherent);
+}
+
+TMM_EXPORT("tmm_prepared_rta_spectrum_evaluate")
+int tmm_prepared_rta_spectrum_evaluate(
+    const prepared_spectrum *handle, const double *thick, int N, int threads,
+    double *outRs, double *outTs, double *outAs,
+    double *outRp, double *outTp, double *outAp) {
+    double *out[6] = { outRs, outTs, outAs, outRp, outTp, outAp };
+    return prepared_evaluate(handle, thick, N, threads, out);
+}
+
+TMM_EXPORT("tmm_prepared_rta_spectrum_free")
+void tmm_prepared_rta_spectrum_free(prepared_spectrum *handle) {
+    if (!handle) return;
+    free(handle->storage);
+    free(handle);
+}

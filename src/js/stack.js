@@ -3,7 +3,7 @@
  *
  * A stack is { incident, substrate, layers }, the layers ordered from the
  * incident medium toward the substrate, each { n, k, d } with d in nm.
- * Only rta and rtaSpectrum accept a layer's optional boolean incoherent. A
+ * rta, rtaSpectrum and prepareRtaSpectrum accept a boolean incoherent. A
  * medium is a number n or { n, k }. Each n and k is a number, or in a grid call
  * one value per wavelength; k may be left out and is then 0. ñ = n + ik, k ≥ 0
  * for absorbing media. A key the stack, a layer or a medium does not take
@@ -151,7 +151,7 @@ export const pairsOver = (index, nLam) => Array.from({ length: nLam },
  * given. nLam is the grid size of a Spectrum call, null at one wavelength. A
  * WebAssembly instance writes it into kernel memory as it is (memory.js).
  */
-export function checkedStack(stack, nLam, allowIncoherent = false) {
+export function checkedStack(stack, nLam, allowIncoherent = false, keepInactive = false) {
     const numbers = checkStackKeys(stack, allowIncoherent);
     const s = stackMedia(stack);
     checkIndex(s.incident, nLam, 'incident');
@@ -159,7 +159,7 @@ export function checkedStack(stack, nLam, allowIncoherent = false) {
     if (numbers) return s;
     s.layers.forEach((layer, i) => {
         checkIndex(layer, nLam, i);
-        if (layer.incoherent && layer.d > 0) {
+        if (layer.incoherent && (keepInactive || layer.d > 0)) {
             s.incoherent ??= new Float64Array(s.layers.length);
             s.incoherent[i] = 1;
         }
@@ -188,12 +188,27 @@ export function pointStack(stack, allowIncoherent = false) {
  */
 export function gridStack(stack, nLam, allowIncoherent = false) {
     const s = checkedStack(stack, nLam, allowIncoherent);
+    return gridFromChecked(s, nLam);
+}
+
+export function gridFromChecked(s, nLam) {
     return {
         n0List: pairsOver(s.incident, nLam),
         nsList: pairsOver(s.substrate, nLam),
         layerNK: s.layers.map(layer => pairsOver(layer, nLam)),
         thick: s.layers.map(layer => layer.d),
         incoherent: s.incoherent,
+    };
+}
+
+// A prepared grid must retain its wavelengths and angles if the caller
+// reuses either input array.
+export function copyGridCoordinates(grid) {
+    const { lambdas, theta_deg } = grid;
+    return {
+        ...grid,
+        lambdas: new Float64Array(lambdas),
+        theta_deg: typeof theta_deg === 'number' ? theta_deg : new Float64Array(theta_deg),
     };
 }
 

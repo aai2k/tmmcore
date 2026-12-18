@@ -3,8 +3,8 @@ The stack every call takes, read into the arrays the C kernel uses.
 
 A stack is a dict {"incident": ..., "substrate": ..., "layers": [...]}, the
 layers ordered from the incident medium toward the substrate, each
-{"n": ..., "k": ..., "d": ...} with d in nm. Only rta and rta_spectrum take
-the optional boolean "incoherent" on a layer. A medium is a number or
+{"n": ..., "k": ..., "d": ...} with d in nm. Only rta, rta_spectrum and
+prepare_rta_spectrum take the optional boolean "incoherent" on a layer. A medium is a number or
 {"n": ..., "k": ...}. Each n and k is a number, or in a Spectrum call one value
 per wavelength; k may be left out and is then 0. n may also be complex, n + ik,
 with k left out. k ≥ 0 for absorbing media. A key the stack, a layer or a
@@ -130,7 +130,7 @@ def _read_stack(stack, optional=()):
 
 
 def _layer_mask(layers, thick):
-    """Use the same layer snapshot and thicknesses that the native buffers use."""
+    """Keep all flags when thicknesses will be supplied later by evaluate()."""
     mask = None
     for i, layer in enumerate(layers):
         if "incoherent" not in layer:
@@ -138,9 +138,9 @@ def _layer_mask(layers, thick):
         flag = layer["incoherent"]
         if not isinstance(flag, (bool, np.bool_)):
             raise TypeError(f"layer {i} incoherent must be a boolean")
-        if flag and thick[i] > 0:
+        if flag and (thick is None or thick[i] > 0):
             if mask is None:
-                mask = np.zeros(len(thick), dtype=np.float64)
+                mask = np.zeros(len(layers), dtype=np.float64)
             mask[i] = 1
     return mask
 
@@ -207,16 +207,17 @@ def _grid_layers(layers, n_lam):
     return np.array([_index(n, k, n_lam, where) for where, n, k in layers], dtype=np.complex128)
 
 
-def grid_stack(stack, n_lam, *, with_mask=False):
+def grid_stack(stack, n_lam, *, with_mask=False, variable_thickness=False):
     """
     A stack over a wavelength grid, as the grid kernels take it: ñ per
     wavelength for the two media, (N, nLam) for the layers, and the thicknesses.
+    With variable_thickness, keep the mask even for initially absent layers.
     """
     indices, thick, layers = _read_stack(stack, ("incoherent",) if with_mask else ())
     n0, ns = [_index(n, k, n_lam, where) for where, n, k in indices[:2]]
     table = _grid_layers(indices[2:], n_lam)
     result = n0, ns, table.reshape(len(thick), n_lam), thick
-    return (*result, _layer_mask(layers, thick)) if with_mask else result
+    return (*result, _layer_mask(layers, None if variable_thickness else thick)) if with_mask else result
 
 
 def read_index(value, where, n_lam=None):

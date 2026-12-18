@@ -144,6 +144,32 @@ function polarizedGrid(a, thetas, pol) {
     return outputs.flatMap(ptr => a.read(ptr, nLam));
 }
 
+// Overwrite the source buffers immediately. The handle owns its grid and
+// mask, and a rejected thickness count must leave the outputs untouched.
+function checkPreparedGrid(a, thetas, mask, expected) {
+    const [wl, count, theta, angles] = gridAt(a, thetas);
+    const media = [a.put(N0), a.put(NS), a.put(MAT)];
+    const handle = kernel._tmm_prepare_rta_spectrum(wl, count, theta, angles, ...media, N, mask);
+    assert.ok(handle);
+    try {
+        [wl, theta, ...media, mask].filter(Boolean).forEach(ptr => {
+            new Float64Array(kernel.memory.buffer, ptr, 1)[0] = -1;
+        });
+        const out = Array.from({ length: 6 }, () => a.out(nLam));
+        const read = () => out.flatMap(ptr => a.read(ptr, nLam));
+        const thick = a.put(THICK);
+        const evaluate = (size, threads) =>
+            kernel._tmm_prepared_rta_spectrum_evaluate(handle, thick, size, threads, ...out);
+        assert.equal(evaluate(N - 1, 1), 0);
+        assert.equal(evaluate(N, 0), 0);
+        same(read(), Array(6 * nLam).fill(7), 'prepared invalid arguments');
+        assert.ok(evaluate(N, 1));
+        same(read(), expected.flat(), 'prepared grid');
+    } finally {
+        kernel._tmm_prepared_rta_spectrum_free(handle);
+    }
+}
+
 function checkPowerPoints(a, thetas, grid, point, ...mask) {
     LAMBDAS.forEach((lambda, li) => {
         for (const pol of [0, 1]) {
@@ -169,6 +195,7 @@ withArena(a => {
 for (const thetas of [THETAS, [30]]) {
     withArena(a => {
         const coherent = powerGrid(a, thetas, kernel._tmm_rta_spectrum);
+        checkPreparedGrid(a, thetas, 0, coherent);
         checkPowerPoints(a, thetas, coherent, kernel._tmm_rta);
         for (const pol of [0, 1]) {
             same(polarizedGrid(a, thetas, pol), coherent.slice(3 * pol, 3 * pol + 3).flat(),
@@ -184,6 +211,7 @@ for (const thetas of [THETAS, [30]]) {
         assert.ok(mixed.flat().every(Number.isFinite));
         assert.notDeepEqual(mixed, coherent);
         checkPowerPoints(a, thetas, mixed, kernel._tmm_rta_mixed, mask);
+        checkPreparedGrid(a, thetas, mask, mixed);
     });
 }
 
@@ -201,6 +229,8 @@ withArena(a => {
         same(a.read(out, 3), Array(3).fill(NaN), `point mask ${invalid}`);
         const grid = powerGrid(a, THETAS, kernel._tmm_rta_spectrum_mixed, mask);
         same(grid.flat(), Array(6 * nLam).fill(NaN), `grid mask ${invalid}`);
+        assert.equal(kernel._tmm_prepare_rta_spectrum(...gridAt(a, THETAS),
+            a.put(N0), a.put(NS), a.put(MAT), N, mask), 0);
     }
 });
 

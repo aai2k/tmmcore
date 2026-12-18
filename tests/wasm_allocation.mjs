@@ -6,9 +6,9 @@
  * that works through one does not trap: it writes over whatever lives there
  * and hands back numbers. Here a fresh instance has its heap taken up, block by
  * halving block, until not one more byte can be had. Every kernel must then
- * fill its outputs with NaN, except those that return a status, which must
- * return 0 and leave their outputs as they were. Once the heap is returned the
- * same instance must compute correctly again.
+ * fill its outputs with NaN or leave them untouched as documented. Every
+ * status or pointer result must be zero. After the heap is returned, the
+ * same instance and any live handles must compute correctly again.
  *
  * Skips cleanly if tmm_kernel.wasm has not been built.
  *
@@ -58,6 +58,9 @@ const n0Jets = place([...jet(1), ...jet(1)]);
 const nsJets = place([...jet(1.52), ...jet(1.52)]);
 const matJets = place(INDICES.flatMap(n => [...jet(n), ...jet(n)]));
 const OMEGA = omegaFromLambdaNm(550);
+const prepare = () => kernel._tmm_prepare_rta_spectrum(lambdas, nLam, theta, 1, n0Pairs, nsPairs, matNK, N, incoherent);
+const prepared = prepare();
+assert.ok(prepared, 'room for the prepared spectrum');
 
 // How many entries each kernel writes into each of its outputs, and the call.
 // A kernel that returns a status is marked `reports`; `release` frees what a
@@ -74,6 +77,18 @@ const KERNELS = {
         reports: true,
         call: () => kernel._tmm_growing_stack_create(lambdas, nLam, theta, 1, n0Pairs, nsPairs, matNK, thick, N),
         release: handle => kernel._tmm_growing_stack_free(handle),
+    },
+    tmm_prepare_rta_spectrum: {
+        sizes: [],
+        reports: true,
+        call: prepare,
+        release: handle => kernel._tmm_prepared_rta_spectrum_free(handle),
+    },
+    tmm_prepared_rta_spectrum_evaluate: {
+        sizes: Array(6).fill(nLam),
+        reports: true,
+        nanOnFailure: true,
+        call: out => kernel._tmm_prepared_rta_spectrum_evaluate(prepared, thick, N, 1, ...out),
     },
     tmm_rta_spectrum: {
         sizes: Array(6).fill(nLam),
@@ -163,8 +178,8 @@ for (const [name, entry] of Object.entries(KERNELS)) {
     const status = entry.call(entry.out);
     const values = outputs(entry).flat();
     checked += values.length;
-    if (entry.reports) {
-        assert.equal(status, 0, `${name} without memory reported success`);
+    if (entry.reports) assert.equal(status, 0, `${name} without memory reported success`);
+    if (entry.reports && !entry.nanOnFailure) {
         assert.ok(values.every(v => v === 7), `${name} without memory wrote ${values.filter(v => v !== 7)}`);
     } else {
         assert.ok(values.every(Number.isNaN), `${name} without memory wrote ${values.filter(v => !Number.isNaN(v))}`);
@@ -179,6 +194,8 @@ for (const [name, entry] of Object.entries(KERNELS)) {
     assert.ok(outputs(entry).flat().every(Number.isFinite), `${name} with memory back`);
     entry.release?.(status);
 }
+kernel._tmm_prepared_rta_spectrum_free(prepared);
+assert.deepEqual(outputs(KERNELS.tmm_prepared_rta_spectrum_evaluate), outputs(KERNELS.tmm_rta_spectrum_mixed));
 const [R] = read(KERNELS.tmm_jacobian.out[3], 3);
 const reference = rta({
     incident: 1, substrate: 1.52, layers: INDICES.map((n, i) => ({ n, d: THICK[i] })),

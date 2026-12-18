@@ -26,6 +26,10 @@ Use `rta_spectrum` with a `SpectralStack`. Wrap each index in `GridValues::Const
 
 On x86-64, coherent spectra use AVX2 for groups of four wavelengths when available and SSE2 for pairs. Transparent and absorbing films both use this path. Trigonometric functions still run per wavelength. A remaining single wavelength uses the scalar calculation. Other architectures use the scalar calculation for the whole grid.
 
+## Trying different thicknesses
+
+For repeated calculations with the same materials, wavelengths and angles, [`prepare_rta_spectrum`](api.md#trying-different-thicknesses) returns an owned `PreparedRtaSpectrum`. Call `band.evaluate(&thicknesses_nm)?` with one thickness per layer in incident-first order. Each call returns an independent `RtaSpectrum`. You can share the prepared spectrum between threads.
+
 ## Coated plates
 
 Put the glass between its coatings in the layer slice, with the exit medium after the back coating. Pass one boolean per layer to [`rta_mixed` or `rta_spectrum_mixed`](api.md#incoherent-layers). Each `true` marks a layer whose fringes the measurement averages out. Use the [Rust examples](rust-examples.md) to run a single surface and a plate coated on both faces.

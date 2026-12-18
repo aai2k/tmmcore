@@ -61,6 +61,20 @@ const stackOf = rows => ({
 const RTA_POLS = ['s', 'p', 'avg'];
 const GRID_ANGLES = [...ANGLES, LAMBDAS.map((_, i) => ANGLES[i])];
 
+function preparedCases(args, kwargs, trials) {
+    const mixed = args.length === 3;
+    const call = mixed ? 'prepare_rta_spectrum_mixed' : 'prepare_rta_spectrum';
+    const band = mixed ? kernel.prepareRtaSpectrumMixed(...args, kwargs)
+        : kernel.prepareRtaSpectrum(...args, kwargs);
+    try {
+        for (const thicknesses of trials) {
+            calls.push({ call, args, kwargs, thicknesses, expected: plain(band.evaluate(thicknesses)) });
+        }
+    } finally {
+        band.free();
+    }
+}
+
 for (const [rows, lambda, angle, pol] of product(Object.values(STACKS), LAMBDAS, ANGLES, RTA_POLS)) {
     const stack = stackOf(rows);
     const kwargs = { angle, pol };
@@ -92,6 +106,9 @@ for (const pol of RTA_POLS) {
     add('rta_mixed', [plate, mask, 550], point, kernel.rtaMixed(plate, mask, 550, point));
     add('rta_spectrum', [marked, LAMBDAS], grid, kernel.rtaSpectrum(marked, LAMBDAS, grid));
     add('rta_spectrum_mixed', [plate, mask, LAMBDAS], grid, kernel.rtaSpectrumMixed(plate, mask, LAMBDAS, grid));
+    const trials = [[100, 0, 60], [80, 5e5, 65]];
+    preparedCases([marked, LAMBDAS], grid, trials);
+    preparedCases([plate, mask, LAMBDAS], grid, trials);
 }
 
 // Indices per wavelength: the phase stacks' Cauchy materials at their values.
@@ -107,6 +124,7 @@ for (const [rows, pol] of product(Object.values(PHASE_STACKS), RTA_POLS)) {
     };
     const kwargs = { angle: 30, pol };
     add('rta_spectrum', [stack, PHASE_GRID], kwargs, kernel.rtaSpectrum(stack, PHASE_GRID, kwargs));
+    preparedCases([stack, PHASE_GRID], kwargs, [rows.map(([, d]) => d * 1.05)]);
     add('jacobian_spectrum', [stack, PHASE_GRID], kwargs, kernel.jacobianSpectrum(stack, PHASE_GRID, kwargs));
 }
 

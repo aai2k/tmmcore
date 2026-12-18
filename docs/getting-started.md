@@ -82,6 +82,10 @@ rta(stack, 550, { angle: 45, pol: 's' }).R;
 
 The phase calls take `'s'` or `'p'`. At normal incidence, where the two are the same, `pol` may be left out.
 
+## Trying different thicknesses
+
+For one spectrum use `rtaSpectrum(stack, wavelengths)`. If you want to vary the thicknesses, [`prepareRtaSpectrum`](api.md#trying-different-thicknesses) copies the materials and grid once. Each `evaluate` call takes a thickness in nm for every layer and returns the usual R, T and A arrays. The same calls work on a WebAssembly instance.
+
 ## Amplitudes and fields
 
 Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitudes-and-fields) for complex amplitudes, the admittance at each interface and the electric field through a coating. Each method takes the same arguments on a WebAssembly instance.
@@ -89,6 +93,8 @@ Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitude
 ## Turning on WebAssembly
 
 Plain JavaScript shares the phase calculation between s and p on coherent spectra. Each WebAssembly kernel offers the same calls and takes a whole wavelength grid in one call.
+
+Serve the WebAssembly files from the same package version as the JavaScript. If a browser still has the 0.6.0 kernel cached, ordinary calls continue to use WebAssembly and prepared spectra run in JavaScript until the cache refreshes.
 
 - `tmm_kernel.wasm` works on engines without SIMD. Existing code can keep loading this file.
 - `tmm_kernel_simd.wasm` requires SIMD128. It can process two wavelengths together in transparent and absorbing films.

@@ -106,6 +106,30 @@ int tmm_rta_spectrum_threaded(const double *lambdas, int nLam,
                               double *outRp, double *outTp, double *outAp);
 #endif
 
+/* Reuse sampled materials for different layer thicknesses. The constructor
+ * copies the spectrum inputs, including the optional layer mask. It returns
+ * NULL on invalid dimensions, an invalid mask or allocation failure. */
+typedef struct tmm_prepared_rta_spectrum tmm_prepared_rta_spectrum;
+
+tmm_prepared_rta_spectrum *tmm_prepare_rta_spectrum(
+    const double *lambdas, int nLam, const double *theta_deg, int nTheta,
+    const double *n0arr, const double *nsarr, const double *matNK, int N,
+    const double *incoherent);
+
+/* Pass exactly N thicknesses in nm, incident side first. Six disjoint output
+ * arrays of nLam doubles receive s then p, as in tmm_rta_spectrum. The handle
+ * is read-only and can be evaluated concurrently with separate buffers.
+ * threads limits the number of workers including the caller. Returns the
+ * number of ranges used (one on serial builds), or 0 on failure. Bad arguments
+ * leave outputs unchanged. Scratch allocation failure fills them with NaNs. */
+int tmm_prepared_rta_spectrum_evaluate(
+    const tmm_prepared_rta_spectrum *handle, const double *thick, int N, int threads,
+    double *outRs, double *outTs, double *outAs,
+    double *outRp, double *outTp, double *outAp);
+
+/* Release after all evaluations finish. Passing NULL is harmless. */
+void tmm_prepared_rta_spectrum_free(tmm_prepared_rta_spectrum *handle);
+
 /* Thickness derivatives */
 
 void tmm_jacobian(double lambda_nm, double theta_deg, int pol,

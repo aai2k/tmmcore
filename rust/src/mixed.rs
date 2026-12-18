@@ -4,12 +4,11 @@
 //! optical calculations, arXiv:1603.02720, p. 12, Eqs. 25-30.
 
 use crate::arith::{ONE, Vec2, ZERO};
-use crate::grid::PowerGrid;
 use crate::layer::{
     Incidence, admittance, incident_cos_theta, layer_absorptance, layer_matrix, snell_cos_theta,
     substrate_vector, transmitted_flux,
 };
-use crate::spectrum::{check_length, validate_grid};
+use crate::spectrum::{Band, check_length};
 use crate::stack::{finish, layer_product};
 use crate::{Coefficients, Complex64, Layer, Polarization, Rta, Spectrum, Stack, TmmError};
 use std::f64::consts::PI;
@@ -26,30 +25,25 @@ pub(crate) fn has_slabs<I>(stack: &Stack<'_, I>, incoherent: &[bool]) -> Result<
         .any(|(l, &flag)| flag && l.thickness_nm > 0.0))
 }
 
-pub(crate) fn spectrum(
-    grid: &PowerGrid<'_>,
-    incoherent: &[bool],
-    wavelengths_nm: &[f64],
-) -> Result<Spectrum, TmmError> {
-    validate_grid(wavelengths_nm, grid.angles(), &grid.stack)?;
-    let mut result = Spectrum::with_capacity(wavelengths_nm.len());
+pub(crate) fn spectrum(grid: &Band<'_>, incoherent: &[bool]) -> Spectrum {
+    let mut result = Spectrum::with_capacity(grid.wavelengths_nm.len());
     let mut layers = Vec::with_capacity(grid.stack.layers.len());
-    for (i, &wavelength) in wavelengths_nm.iter().enumerate() {
+    for (i, &wavelength) in grid.wavelengths_nm.iter().enumerate() {
         layers.clear();
-        layers.extend(grid.stack.layers.iter().map(|l| Layer {
+        layers.extend(grid.layers().map(|(l, thickness_nm)| Layer {
             index: l.index[i],
-            thickness_nm: l.thickness_nm,
+            thickness_nm,
         }));
         let stack = Stack {
             incident: grid.stack.incident[i],
             substrate: grid.stack.substrate[i],
             layers: &layers,
         };
-        let at = |pol| solve(&stack, incoherent, wavelength, grid.angle.at(i), pol);
+        let at = |pol| solve(&stack, incoherent, wavelength, grid.angle(i), pol);
         result.s.push(at(Polarization::S));
         result.p.push(at(Polarization::P));
     }
-    Ok(result)
+    result
 }
 
 /// Boundary of the next incoherent layer and the powers looking through it

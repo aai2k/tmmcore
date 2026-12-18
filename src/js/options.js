@@ -95,6 +95,20 @@ export const readFractions = (fractions = []) => numberList(fractions, 'fraction
 /** The thicknesses of the growing layer a monitoring curve samples, in nm. */
 export const readThicknesses = thicknesses => numberList(thicknesses, 'thicknesses must be a list of numbers (nm)');
 
+// Read each thickness only once, before touching kernel memory. A getter
+// can run another calculation on the same instance.
+export function readLayerThicknesses(values, count) {
+    const message = `thicknesses must be a list of ${count} numbers (nm), one per layer`;
+    if (!isList(values) || values.length !== count) throw new TypeError(message);
+    const out = new Float64Array(count);
+    for (let i = 0; i < count; ++i) {
+        const d = values[i];
+        if (typeof d !== 'number') throw new TypeError(message);
+        out[i] = d;
+    }
+    return out;
+}
+
 /** The thickness of the growing layer a growing stack samples, in nm. */
 export function readThickness(d) {
     if (typeof d !== 'number') throw new TypeError('d must be a number (nm)');

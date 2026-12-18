@@ -59,6 +59,9 @@ def run(case):
     function = getattr(tmmcore, case["call"])
     args = [decode(arg) for arg in case["args"]]
     kwargs = {key: decode(value) for key, value in case["kwargs"].items()}
+    if case["call"] in ("prepare_rta_spectrum", "prepare_rta_spectrum_mixed"):
+        with function(*args, **kwargs) as band:
+            return band.evaluate(decode(case["thicknesses"]))
     if case["call"] == "growing_stack":
         with function(*args, **kwargs) as stack:
             stack.set_top(decode(case["top"]))
