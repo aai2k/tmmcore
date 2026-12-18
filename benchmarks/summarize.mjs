@@ -10,6 +10,7 @@ const py = read('py'), js = read('js'), jsBatch = read('js_batch');
 const native = read('c'), rust = read('rust');
 const pinned = read('fast_t1'), defaults = read('fast');
 const threaded = read('splitter_python');
+const prepared = read('prepared');
 const plate = read('splitter');
 
 function row(data, name) {
@@ -35,8 +36,8 @@ function label(r) {
     return `${layers} × ${r.nLam}`;
 }
 
-function threadMedian(key, name) {
-    const runs = threaded.results[key].map(run => run[name]);
+function threadMedian(key, name, data = threaded) {
+    const runs = data.results[key].map(run => run[name]);
     const ms = runs.flatMap(run => run.ms).sort((a, b) => a - b);
     if (runs.length !== 2 || ms.length !== 10 || !ms.every(t => Number.isFinite(t) && t > 0)) {
         throw new Error(`Invalid spectrum timing for ${key}, ${name}`);
@@ -67,6 +68,15 @@ function threadTables(cases) {
         'splitter-python': table([...headings, 'tmm_faster default'], python),
         'threaded-c': table(headings, packed),
     };
+}
+
+function preparedTable(cases) {
+    const rows = cases.map(r => {
+        const time = key => threadMedian(key, r.name, prepared);
+        const pair = n => time('prepared_' + n) + ' / ' + time('tmm_faster_' + n);
+        return [label(r), time('ordinary_1'), pair(1), pair(4), pair(8), time('tmm_faster_default')];
+    });
+    return table(['Layers × points', 'Ordinary', '1 thread', '4 threads', '8 threads', 'tmm_faster default'], rows);
 }
 
 function plateTable() {
@@ -142,7 +152,7 @@ if (js.wasm !== 'SIMD128' || jsBatch.wasm !== 'SIMD128') {
     throw new Error('Rerun the two JavaScript timing scripts with the SIMD module');
 }
 if (single.length !== 8 || batch.length !== 4) throw new Error('Expected 8 spectra and 4 batch cases');
-if ([pinned, defaults, native, rust, jsBatch].some(data => data.nbatch !== 128)) {
+if ([pinned, defaults, native, rust, jsBatch, prepared].some(data => data.nbatch !== 128)) {
     throw new Error('Expected batches of 128 stacks');
 }
 const tables = {
@@ -152,6 +162,7 @@ const tables = {
     'python-single': pythonTable(single, false),
     'core-batch': coreTable(batch, true),
     'python-batch': pythonTable(batch, true),
+    'prepared-batch': preparedTable(batch),
     accuracy: accuracyTable(single),
 };
 

@@ -121,12 +121,12 @@ def worker(library, threads, reverse):
     return rows
 
 
-def run(library, threads, reverse):
+def run(library, threads, reverse, script=__file__):
     env = os.environ.copy()
     env.pop("OMP_NUM_THREADS", None)
     if library == "tmm_faster" and threads:
         env["OMP_NUM_THREADS"] = str(threads)
-    command = [sys.executable, __file__, library, str(threads), str(int(reverse))]
+    command = [sys.executable, script, library, str(threads), str(int(reverse))]
     return json.loads(subprocess.check_output(command, env=env))
 
 

@@ -62,6 +62,7 @@ TMMBENCH_THREADS=1 .venv/Scripts/python bench_fast.py    # fast libs -> results_
 node bench_js.mjs                                        # results_js.json
 node bench_js_batch.mjs                                  # results_js_batch.json
 .venv/Scripts/python bench_splitter.py                   # results_splitter_python.json
+.venv/Scripts/python bench_prepared.py                   # results_prepared.json
 node summarize.mjs --write                               # update the comparison page
 node summarize.mjs --check                               # check the generated tables
 .venv/Scripts/python probe_threads.py                    # cpu/wall of tmm_faster
@@ -108,6 +109,7 @@ To run the Python worker benchmark with the checkout's native library, install `
 | `bench_js.mjs` | tmmcore JS and WASM, single stack, plus agreement check |
 | `bench_js_batch.mjs` | tmmcore JS and WASM, 128-stack batch |
 | `bench_splitter.py` | Threads for one spectrum in C and Python, including the 39-layer plate at 45° |
+| `bench_prepared.py` | Python thickness trials on the same 128 stacks, including setup and cleanup once per batch |
 | `bench_c.c` | The tmmcore wheel's library timed from C, single stack and batch |
 | `bench_c.py` | Builds and runs `bench_c.c`, checks its outputs against the wheel, writes `results_c.json` |
 | `bench_rust.py` and `rust/main.rs` | Time the local Rust crate in release mode. `--check` runs only the reference checks and warm-up. |

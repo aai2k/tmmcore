@@ -4,7 +4,9 @@ How long does it take to calculate a spectrum in each language? The tables below
 
 We tested the [18 December 2026 source build](https://github.com/aai2k/tmmcore/commit/9a435055427ab2efa23e7f2e3620a2d82e5f7801) on Windows 11 with an AMD Ryzen 7 260 (8 cores, 16 hardware threads). WebAssembly used [the SIMD128 module](getting-started.md#turning-on-webassembly).
 
-**Which Python package finished first?** On one thread, tmmcore was faster than `tmm_faster` on all 11 spectra. With four or eight threads each, tmmcore led on all seven long spectra and `tmm_faster` led on all four short ones. With both packages at their defaults, `tmm_faster` used 16 threads and won all eight [normal-incidence tests](#python-packages) and all four [128-stack batches](#speed-on-128-stacks) by fastest warm time. We did not test GPUs.
+**Which Python package finished first?** On one thread, tmmcore was faster than `tmm_faster` on all 11 spectra. With four or eight threads each, tmmcore led on all seven long spectra and `tmm_faster` led on all four short ones. With both packages at their defaults, `tmm_faster` used 16 threads and won all eight [normal-incidence tests](#python-packages) and all four [128-stack batches](#speed-on-128-stacks) using ordinary calls and fastest warm time. We did not test GPUs.
+
+**Changing only the thicknesses?** In a separate [test of prepared spectra](#changing-only-the-thicknesses), one tmmcore thread finished ahead of the default `tmm_faster` on all four batches. This speedup applies to repeated trials with fixed optical data.
 
 ## Threads for one spectrum
 
@@ -160,6 +162,29 @@ Each batch uses the same 128 sets of thicknesses in every language, with a 10% s
 
 <!-- /python-batch -->
 
+### Changing only the thicknesses
+
+For one spectrum, call `rta_spectrum`. In an optimization loop, [prepare the spectrum](api.md#trying-different-thicknesses) once and supply a vector of thicknesses at each step. This avoids checking the same wavelength and index arrays and copying them into the C layout 128 times.
+
+We timed the same four batches at normal incidence using the [build with prepared spectra](https://github.com/aai2k/tmmcore/commit/2e036bbf6629513b79ef21953aa11a38e54d8e5e). **Ordinary** gives the time for 128 calls to `rta_spectrum` on one thread. The paired columns give **prepared tmmcore / tmm_faster** in milliseconds for the whole batch. The last column uses the default `tmm_faster` thread count.
+
+<!-- prepared-batch -->
+
+| Layers × points | Ordinary | 1 thread | 4 threads | 8 threads | tmm_faster default |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 71 | 7.505 | 2.476 / 10.999 | 3.962 / 3.981 | 4.143 / 3.199 | 3.297 |
+| 21 × 71 | 14.694 | 6.408 / 46.539 | 5.958 / 14.255 | 6.162 / 10.542 | 9.034 |
+| 7 (Ag) × 71 | 8.857 | 3.217 / 17.378 | 4.278 / 6.241 | 4.700 / 4.628 | 4.547 |
+| 40 × 71 | 22.080 | 10.555 / 87.098 | 8.429 / 25.179 | 8.298 / 18.929 | 12.476 |
+
+<!-- /prepared-batch -->
+
+On one thread, preparation made tmmcore **2.09× to 3.03× faster** than ordinary calls. Extra threads helped most on the 40-layer design. On the four-layer design, even four threads took longer than one.
+
+Each timed tmmcore batch in the paired columns includes creating and closing one prepared spectrum. We built the thickness vectors, the stack dictionaries for ordinary calls and the complex index matrix for `tmm_faster` before timing. Each loop kept all 128 results. We ran each configuration in a separate process, then repeated in reverse order. The table gives medians of ten warm batch averages.
+
+All nine tmmcore outputs matched the ordinary calls bit for bit. R and T differed from `tmm_faster` by at most 5.48 × 10⁻¹⁴. See the [driver](https://github.com/aai2k/tmmcore/blob/main/benchmarks/bench_prepared.py) and [individual measurements](https://github.com/aai2k/tmmcore/blob/main/benchmarks/results_prepared.json).
+
 ## Python workers
 
 Start with one `rta_spectrum` call per stack. For short spectra, a plain loop can finish before a pool has dispatched the same work. For longer spectra, threads can overlap the C calls. Processes can also run the Python work in parallel, but copying large arrays between processes costs time.
@@ -251,6 +276,6 @@ Byrnes' `tmm` also gives ellipsometric $\Psi$ and $\Delta$, the absorption in ea
 - **Inputs.** Each driver reads the same precomputed wavelength and index arrays. `tmmax` takes material names, so we use alternating TiO₂ and SiO₂ at the matching layer counts, thicknesses and wavelengths. This includes interpolation, and its seven-layer case contains no silver. JAX uses its default precision. The driver waits for both polarizations to finish.
 - **Calls.** JavaScript and WebAssembly run `rtaSpectrum`, Python and Rust run `rta_spectrum`, and C runs `tmm_rta_spectrum` with preallocated output buffers. Input objects are built before timing. Each public call includes its normal input conversion and output handling. Byrnes’ `coh_tmm` also returns amplitudes and fields.
 - **Threads.** For the normal-incidence comparisons, `TMMBENCH_THREADS=1` limits `tmm_faster` and PyTorch to one thread. With default settings PyTorch reported eight threads. For the separate thread-count comparison we set `OMP_NUM_THREADS` before importing `tmm_faster` and removed it for the default run. We checked the default using the OpenMP runtime and observed CPU time on 16 participating threads.
-- **Timing for the single-stack and 128-stack tables.** We ran the drivers in sequence and kept the fastest elapsed time after warm-up. Each single-stack case runs at least three times and for at least one second. Each batch runs at least twice and for at least half a second, except the slower Byrnes batches, timed once. The beamsplitter and worker experiments use medians as described above. System load affects the absolute times.
+- **Timing for the single-stack and 128-stack tables.** We ran the drivers in sequence and kept the fastest elapsed time after warm-up. Each single-stack case runs at least three times and for at least one second. Each batch runs at least twice and for at least half a second, except the slower Byrnes batches, timed once. The beamsplitter, prepared spectrum and worker experiments use medians as described above. System load affects the absolute times.
 
 The [benchmark instructions](https://github.com/aai2k/tmmcore/blob/main/benchmarks/README.md#timing-tier) give the commands and the [benchmark directory](https://github.com/aai2k/tmmcore/tree/main/benchmarks) contains the raw measurements.
