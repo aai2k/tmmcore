@@ -184,6 +184,9 @@ class AgainstEssentialMacleod(unittest.TestCase):
         self.within(wrap(np.degrees(p["t_phase"] - s["t_phase"]) - em["tDeltaDeg"]), 0, DEGREES, f"{where} Delta of t", transmits)
         if stack["incident"]["k"] == 0:
             natural = tmmcore.rta_spectrum(stack, wavelengths, angle=angle)
+            angles = tmmcore.ellipsometry_spectrum(stack, wavelengths, angle=angle, delta_convention="azzam")
+            self.within(angles["psi_deg"], em["rPsiDeg"], DEGREES, f"{where} ellipsometry Psi")
+            self.within(wrap(angles["delta_deg"] - em["rDeltaDeg"]), 0, DEGREES, f"{where} ellipsometry Delta")
             for key in ("R", "T", "A"):
                 mean = (np.asarray(scan["s"][key]) + np.asarray(scan["p"][key])) / 2
                 self.within(natural[key], mean, FRACTION, f"{where} {key} of natural light")

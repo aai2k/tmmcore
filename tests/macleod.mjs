@@ -221,7 +221,11 @@ function compareScan(api, backend, c, scan) {
     });
     if (stack.incident.k === 0) {
         const natural = api.rtaSpectrum(stack, L, { angle: scan.angle });
+        const angles = api.ellipsometrySpectrum(stack, L, { angle: scan.angle, deltaConvention: 'azzam' });
         L.forEach((lambda, i) => {
+            const at = `${backend} ${c.case} ${scan.angle}° ${lambda} nm ellipsometry`;
+            check('Psi, Delta', angles.psiDeg[i] - scan.s.rPsiDeg[i], TOL.degrees, `${at} Psi`);
+            check('Psi, Delta', wrapDegrees(angles.deltaDeg[i] - scan.s.rDeltaDeg[i]), TOL.degrees, `${at} Delta`);
             for (const q of ['R', 'T', 'A']) {
                 check('R, T, A', natural[q][i] - (scan.s[q][i] + scan.p[q][i]) / 2, TOL.fraction,
                     `${backend} ${c.case} ${scan.angle}° ${lambda} nm ${q}, pol 'avg'`);

@@ -11,7 +11,9 @@
 //! [`prepare_rta_spectrum`] or [`prepare_rta_spectrum_mixed`].
 //!
 //! [`jacobian`], [`hessian`] and [`needle_scan`] give exact thickness
-//! derivatives. [`phase`] and [`phase_jacobian`] use [`Jet`] for the
+//! derivatives. [`ellipsometry`] and [`ellipsometry_jacobian`] give Psi
+//! and Delta and their thickness derivatives from ordinary complex indices.
+//! [`phase`] and [`phase_jacobian`] use [`Jet`] for the
 //! dispersion of the refractive indices. [`monitor_curve`],
 //! [`deposition_spectra`] and [`growing_stack`] model a coating as its
 //! layers are deposited.
@@ -54,6 +56,7 @@
 mod admittance;
 mod arith;
 mod derivatives;
+mod ellipsometry;
 mod error;
 mod field;
 mod grid;
@@ -74,6 +77,11 @@ pub use admittance::{InterfaceAdmittances, LayerAdmittance, interface_admittance
 pub use derivatives::{
     Hessian, HessianSpectrum, Jacobian, JacobianSpectrum, NeedleScan, RtaDerivative,
     thickness_hessian, thickness_jacobian,
+};
+pub use ellipsometry::{
+    DeltaConvention, Ellipsometry, EllipsometryJacobian, EllipsometryJacobianSpectrum,
+    EllipsometryOptions, EllipsometrySpectrum, ellipsometry, ellipsometry_jacobian,
+    ellipsometry_jacobian_spectrum, ellipsometry_spectrum,
 };
 pub use error::{Location, TmmError};
 pub use field::{FieldProfile, field_profile};

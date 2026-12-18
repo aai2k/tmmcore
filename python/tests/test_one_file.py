@@ -35,7 +35,7 @@ FLAGS = ["-std=c99", "-O3", "-ffp-contract=off", "-shared", "-fPIC"]
 # The modules that call the kernel. The package's names rta and phase are its
 # functions, so the modules are looked up by their full names.
 MODULES = [importlib.import_module("tmmcore." + name)
-           for name in ("rta", "prepared", "derivatives", "phase", "growing", "jet", "optics")]
+           for name in ("rta", "prepared", "derivatives", "ellipsometry", "phase", "growing", "jet", "optics")]
 
 
 def build(name, sources, flags=()):

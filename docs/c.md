@@ -94,6 +94,10 @@ You own the input and output arrays and can reuse them when the call returns. Ch
 
 If the kernel runs out of working memory, it writes NaN to the outputs. `tmm_rta_spectrum_threaded` also returns 0. `tmm_deposition_spectra` returns 0 and leaves its outputs untouched. `tmm_growing_stack_create` returns `NULL`. On success, the growing stack copies the data it needs. Release the handle with `tmm_growing_stack_free`.
 
+## Ellipsometry
+
+[`tmm_ellipsometry` and `tmm_ellipsometry_spectrum`](api.md#ellipsometry) write a pair of angles `[Ψ, Δ]` in degrees for each wavelength. Use `tmm_ellipsometry_jacobian_spectrum` to get both angles and their thickness derivatives in separate arrays. The input material tables have the same layout as for `tmm_rta_spectrum`.
+
 ## Amplitudes and fields
 
 The reference gives the [C buffer layouts for complex amplitudes, interface admittances and field profiles](api.md#amplitudes-and-fields). Use the [coefficient jets](api.md#coefficient-jets) to keep frequency derivatives through third order.

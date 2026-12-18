@@ -20,8 +20,9 @@ _D = ctypes.c_double
 _I = ctypes.c_int
 
 # The point calls start with (λ, θ, pol, n0 re, n0 im, ns re, ns im, layers, N),
-# the grid calls with (λs, nLam, θs, nθ, pol, n0s, nss, index table, d, N),
-# pol omitted for calls that always compute both polarizations.
+# the grid calls with (λs, nLam, θs, nθ, pol, n0s, nss, index table, d, N).
+# Ellipsometry uses the Delta convention in place of pol. Other calls
+# that always compute both polarizations omit pol.
 _POINT = [_D, _D, _I, _D, _D, _D, _D, _P, _I]
 _GRID = [_P, _I, _P, _I, _I, _P, _P, _P, _P, _I]
 _GRID_BOTH = [_P, _I, _P, _I, _P, _P, _P, _P, _I]
@@ -40,6 +41,10 @@ _SIGNATURES = {
     "tmm_coefficients": (None, _POINT + [_P]),
     "tmm_interface_admittances": (_I, _POINT + [_P]),
     "tmm_field_profile": (_I, _POINT + [_I, _P]),
+    "tmm_ellipsometry": (None, _POINT + [_P]),
+    "tmm_ellipsometry_spectrum": (None, _GRID + [_P]),
+    "tmm_ellipsometry_jacobian": (None, _POINT + [_P] * 3),
+    "tmm_ellipsometry_jacobian_spectrum": (None, _GRID + [_P] * 3),
     "tmm_jacobian": (None, _POINT + [_P] * 4),
     "tmm_jacobian_spectrum": (None, _GRID + [_P] * 4),
     "tmm_hessian": (None, _POINT + [_P] * 7),

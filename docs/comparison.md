@@ -267,7 +267,7 @@ All cases start in air. For a wave entering from an [absorbing medium](validatio
 | [`tmmax`](https://github.com/bahremsd/tmmax) | JAX | one stack over many wavelengths and angles, one polarization | automatic, through JAX | yes | yes |
 | **tmmcore** | JavaScript, WebAssembly, Python, Rust and C | one stack over a wavelength grid, both polarizations or [one](api.md#rtaspectrumpolarized) | analytic: [in the thicknesses](api.md#thickness-derivatives) to second order, the [needle scan](api.md#needle-scan), and [GD, GDD and TOD](api.md#phase-gd-gdd-and-tod) with their thickness derivatives | [yes, for R, T and A](api.md#incoherent-layers) | no |
 
-Byrnes' `tmm` also gives ellipsometric $\Psi$ and $\Delta$, the absorption in each layer and the field at any depth. `tmmax` ships a 35-material database, so it computes without being given $n$ and $k$. tmmcore gives the [monitoring curve](api.md#monitoring-and-deposition) of a coating as it is deposited, and the [examples](examples.md) show a coated plate and ellipsometry.
+Both tmmcore and Byrnes' `tmm` give [reflection Ψ and Δ](api.md#ellipsometry). tmmcore also returns their analytic derivatives with respect to each film thickness. Byrnes' `tmm` gives the absorption in each layer and the field at any depth. `tmmax` ships a 35-material database. tmmcore also gives the [monitoring curve](api.md#monitoring-and-deposition) of a coating as it is deposited.
 
 ## How the timing was done
 

@@ -37,10 +37,11 @@ const NOT_CALLS = [
 const COMPOUND = ['growingStack', 'prepareRtaSpectrumMixed'];
 
 const C = join(HERE, '..', 'src', 'c');
-const source = readdirSync(C).filter(file => file.endsWith('.c'))
+const source = readdirSync(C).filter(file => /\.[ch]$/.test(file))
     .map(file => readFileSync(join(C, file), 'utf8')).join('\n');
 const exports = [...source.matchAll(/TMM_EXPORT\("(tmm_[a-z0-9_]+)"\)/g)].map(match => match[1]);
 assert.ok(exports.length > 0, 'kernel exports found');
+for (const name of exports) assert.equal(typeof wasm.exports[name], 'function', `${name} in the compiled kernel`);
 const camel = name => name.replace(/^tmm_/, '').replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
 
 // The parameter names of a function, read from its source; the package's

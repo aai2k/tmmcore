@@ -74,6 +74,10 @@ Pass all wavelengths to `rtaSpectrum` in one call. It returns both polarizations
 
 Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](https://aai2k.github.io/tmmcore/api/#amplitudes-and-fields) to get complex amplitudes, admittance and electric field intensity through the coating.
 
+For reflection ellipsometry, use [`ellipsometry` or `ellipsometrySpectrum`](https://aai2k.github.io/tmmcore/api/#ellipsometry) to get Ψ and Δ in degrees. `ellipsometryJacobian` and `ellipsometryJacobianSpectrum` also give the change in each angle per nm of each layer.
+
+For repeated thickness trials, [`prepareRtaSpectrum` and `prepareRtaSpectrumMixed`](https://aai2k.github.io/tmmcore/api/#trying-different-thicknesses) reuse the wavelength grid and materials.
+
 Use [`coefficientJets` and `coefficientThicknessJets`](https://aai2k.github.io/tmmcore/api/#coefficient-jets) for complex amplitudes and their frequency and thickness derivatives. Code using the 0.4 names can follow the [0.6 migration table](https://aai2k.github.io/tmmcore/api/#the-names-of-04).
 
 Angles are in degrees from the normal. The [API reference](https://aai2k.github.io/tmmcore/api/) covers polarization, sampled indices, derivatives and phase.

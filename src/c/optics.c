@@ -4,7 +4,7 @@
  * (p. 42) and 2.123-2.125 (p. 45), and the amplitude t on p. 46.
  */
 
-#include "tmm_internal.h"
+#include "optics_internal.h"
 #include <limits.h>
 #include <stdint.h>
 
@@ -28,22 +28,6 @@ static void optics_pair(double *out, cx z) {
     out[1] = z.im;
 }
 
-typedef struct {
-    double lambda_nm;
-    int pol;
-    incidence_t a;
-    cx n0, cos0, eta0;
-    vec2 substrate;
-} optics_ray;
-
-static optics_ray optics_boundaries(double lambda_nm, double theta_deg, int pol, cx n0, cx ns) {
-    incidence_t a = incidence(theta_deg);
-    cx cos0 = incidentCosTheta(n0, a);
-    optics_ray ray = { lambda_nm, pol, a, n0, cos0, layerAdmittance(n0, cos0, pol),
-                       substrateVector(ns, snellCosTheta(n0, a, ns), pol) };
-    return ray;
-}
-
 TMM_EXPORT("tmm_coefficients")
 void tmm_coefficients(double lambda_nm, double theta_deg, int pol,
                       double n0_re, double n0_im, double ns_re, double ns_im,
@@ -54,21 +38,9 @@ void tmm_coefficients(double lambda_nm, double theta_deg, int pol,
         return;
     }
     optics_ray ray = optics_boundaries(lambda_nm, theta_deg, pol, cmk(n0_re, n0_im), cmk(ns_re, ns_im));
-    mat2 M = { {1, 0}, {0, 0}, {0, 0}, {1, 0} };
-    double logScale = 0.0;
-    for (int i = 0; i < N; i++) {
-        double d = layers[3 * i + 2];
-        if (!(d > 0.0)) continue;
-        cx n = cmk(layers[3 * i], layers[3 * i + 1]);
-        cx cosine = snellCosTheta(ray.n0, ray.a, n);
-        M = matmul(M, layerMatrix(n, d, lambda_nm, cosine, pol));
-        logScale += layerLogScale(n, d, lambda_nm, cosine) + rescaleMatrix(&M);
-    }
-
-    vec2 bc = cmatvec(M, ray.substrate);
-    cx eta0B = cmul(ray.eta0, bc.x);
-    cx den = cadd(eta0B, bc.y);
-    cx r = cdiv(csub(eta0B, bc.y), den);
+    cx den;
+    double logScale;
+    cx r = optics_reflection(&ray, layers, N, &den, &logScale);
     cx t = cmul(cdiv(cmul(cmk(2.0, 0.0), ray.eta0), den), ray.substrate.x);
     double R = cabs2(r);
     double T = transmittedFlux(ray.substrate) / ray.eta0.re * cabs2(t) * exp(-2.0 * logScale);

@@ -26,7 +26,7 @@ node examples/01-single-layer.mjs
 | 08 | [Refinement with the analytic Jacobian](#refinement-with-the-analytic-jacobian) | `rtaSpectrum`, `jacobianSpectrum` |
 | 09 | [What thickness errors cost, from the exact Hessian](#what-thickness-errors-cost-from-the-exact-hessian) | `rtaSpectrum`, `hessianSpectrum` |
 | 10 | [The needle P-function: where the next layer goes](#the-needle-p-function-where-the-next-layer-goes) | `rtaSpectrum`, `needleScan` |
-| 11 | [Ellipsometry of an oxide on silicon](#ellipsometry-of-an-oxide-on-silicon) | `phase` |
+| 11 | [Ellipsometry of an oxide on silicon](#ellipsometry-of-an-oxide-on-silicon) | `ellipsometry` |
 | 12 | [Group delay, against a closed form](#group-delay-against-a-closed-form) | `phase`, `phaseSpectrum`, `phaseJacobian`, jet arithmetic |
 
 ---
@@ -361,9 +361,13 @@ As a limit, it can be checked. Insert a needle of thickness $\varepsilon$ at tha
 
 `examples/11-ellipsometry.mjs`
 
-An ellipsometer measures the ratio of the p and s reflection coefficients, $\rho_p/\rho_s = \tan\Psi\,e^{i\Delta}$. As a transparent film grows on a known substrate, $(\Psi, \Delta)$ runs round a closed loop and comes back to the bare-substrate point after one period of thickness. Here the film is SiO2 on silicon at 632.8 nm and 70° in air: silicon from Aspnes and Studna (*Phys. Rev. B* **27**, 985, 1983), interpolated between their points either side of 632.8 nm, and the oxide from Malitson's Sellmeier formula for fused silica (*J. Opt. Soc. Am.* **55**, 1205, 1965).
+An ellipsometer measures the relative amplitude and phase of the p and s reflections. As a transparent film grows on a known substrate, $(\Psi, \Delta)$ runs round a closed loop and comes back to the bare-substrate point after one period of thickness. Here the film is SiO2 on silicon at 632.8 nm and 70° in air: silicon from Aspnes and Studna (*Phys. Rev. B* **27**, 985, 1983), interpolated between their points either side of 632.8 nm, and the oxide from Malitson's Sellmeier formula for fused silica (*J. Opt. Soc. Am.* **55**, 1205, 1965).
 
-Δ is Macleod's (*Thin-Film Optical Filters* 5th ed., §9.7.1, Eq. 9.36), $\Delta = \varphi_p - \varphi_s \pm \pi$ in reflection. The $\pm\pi$ stands in for the flip of the reflected p direction that ellipsometry makes and thin-film work does not, so Δ is 180° at normal incidence. `phaseRad` is already $\varphi$ in Macleod's convention ([Units and signs](api.md#units-and-signs)), so the script takes Δ as `p.phaseRad - s.phaseRad + Math.PI`, reduced to 0-360°.
+Select `azzam` for Macleod's reflection convention (*Thin-Film Optical Filters*, 5th ed., §9.7.1, Eq. 9.36). The [ellipsometry call](api.md#ellipsometry) accounts for the direction of the reflected p component and wraps Δ into the range from 0° up to 360°. At normal incidence with nonzero reflection, Δ is 180°.
+
+```js
+const { psiDeg, deltaDeg } = ellipsometry(stack, 632.8, { angle: 70, deltaConvention: 'azzam' });
+```
 
 ![Psi and Delta of SiO2 on silicon through one period of oxide](img/ellipsometry.svg)
 
@@ -398,12 +402,12 @@ Two checks:
 checks                                 Ψ (°)             Δ (°)
   bare Si, tmmcore           10.577538980080  179.204998578973
   bare Si, closed form       10.577538980080  179.204998578973
-  difference                         1.8e-15           3.4e-13
+  difference                         8.9e-15           3.1e-13
   one period of oxide        10.577538980080  179.204998578973
-  difference from bare Si             0.0e+0            0.0e+0
+  difference from bare Si            1.8e-15           1.7e-13
   100 nm of oxide            41.060318607746   79.790126658755
   100 nm plus one period     41.060318607746   79.790126658755
-  difference                         7.1e-15            0.0e+0
+  difference                         1.4e-14            0.0e+0
 ```
 
 At zero thickness the stack is the bare substrate, and Ψ and Δ follow from the single-interface coefficients $\rho = (\eta_0 - \eta)/(\eta_0 + \eta)$, with the substrate's tilted admittances $\eta_s = \sqrt{n^2 - k^2 - \sin^2\theta_0 - 2ink}$ in the fourth quadrant and $\eta_p = (n - ik)^2/\eta_s$ (§2.6, Eqs. 2.112, 2.116 and 2.117).

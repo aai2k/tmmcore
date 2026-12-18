@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased (JavaScript and Python 0.6.0, Rust 0.2.0)
+## Unreleased
+
+- Calculate reflection Ψ and Δ at one wavelength or across a spectrum in JavaScript, WebAssembly, Python, Rust and C. The [ellipsometry Jacobians](docs/api.md#ellipsometry) return the angles and their analytic thickness derivatives in one call.
+- Reuse the materials and wavelength grid across [thickness trials](docs/api.md#trying-different-thicknesses) with prepared R, T and A spectra.
+- Accelerate coherent spectra through transparent and absorbing films with SIMD where available. C and Python can split a spectrum across a requested number of threads.
+
+## JavaScript and Python 0.6.0, Rust 0.2.0
 
 - Calculate reflection, transmission and absorption for coated plates and other stacks with one or more incoherent layers in JavaScript, WebAssembly, Python, Rust and C.
 - Use `rtaSpectrumPolarized` in JavaScript and WebAssembly, `rta_spectrum_polarized` in Python and Rust, or `tmm_rta_spectrum_polarized` in C to compute a coherent band in just s or p. The existing spectrum calls still return both polarizations.

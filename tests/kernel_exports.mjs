@@ -1,8 +1,8 @@
 /**
  * The kernel's exports as a C or Python caller binds them.
  *
- *   • the grid calls of the Jacobian, Hessian, needle scan and phase give, at
- *     every wavelength, exactly what the one-wavelength calls give there
+ *   • the grid calls of the Jacobian, Hessian, needle scan, ellipsometry and
+ *     phase give exactly what the one-wavelength calls give at each wavelength
  *   • every grid call, given one angle for the whole grid or one per
  *     wavelength, gives exactly what one call per wavelength at that angle
  *     gives
@@ -108,6 +108,7 @@ const at = (flat, li, width) => flat.slice(li * width, li * width + width);
 // Arguments in the kernel's order: the grid, then its media and layers; one
 // wavelength's, then its media and layers.
 const gridAt = (a, thetas) => [a.put(LAMBDAS), nLam, a.put(thetas), thetas.length];
+const pointAngle = (thetas, li) => thetas[li] ?? thetas[0];
 const gridStack = a => [a.put(N0), a.put(NS), a.put(MAT), a.put(THICK), N];
 const gridJetStack = a => [a.put(N0_JETS), a.put(NS_JETS), a.put(MAT_JETS), a.put(THICK), N];
 const pointStack = (a, li) => [...at(N0, li, 2), ...at(NS, li, 2),
@@ -118,7 +119,7 @@ const pointJetStack = (a, li) => [a.put(at(N0_JETS, li, 8)), a.put(at(NS_JETS, l
 // Calls a grid export once and its one-wavelength export at every wavelength;
 // each output of the grid, wavelength-major, must hold the point's output.
 function gridMatchesPoints(what, widths, grid, point) {
-    withArena(a => {
+    return withArena(a => {
         const outs = widths.map(width => a.out(nLam * width));
         grid(a, outs);
         const whole = outs.map((ptr, i) => a.read(ptr, nLam * widths[i]));
@@ -128,6 +129,7 @@ function gridMatchesPoints(what, widths, grid, point) {
             single.forEach((ptr, i) => same(a.read(ptr, widths[i]), at(whole[i], li, widths[i]),
                 `${what} λ${li} output ${i}`));
         }
+        return whole;
     });
 }
 
@@ -174,7 +176,7 @@ function checkPowerPoints(a, thetas, grid, point, ...mask) {
     LAMBDAS.forEach((lambda, li) => {
         for (const pol of [0, 1]) {
             const out = a.out(3);
-            point(lambda, thetas[li] ?? thetas[0], pol, ...pointStack(a, li), ...mask, out);
+            point(lambda, pointAngle(thetas, li), pol, ...pointStack(a, li), ...mask, out);
             same(a.read(out, 3), grid.slice(3 * pol, 3 * pol + 3).map(q => q[li]),
                 `RTA θ×${thetas.length} λ${li} pol ${pol} mask ${mask}`);
         }
@@ -244,11 +246,25 @@ withArena(a => {
     same(a.read(actual, 3), a.read(plate, 3), 'absent incoherent layers');
 });
 
+// Ψ and Δ are interleaved. Each derivative occupies a separate λ × N buffer.
+function ellipsometryGrids(thetas, convention, expected = Number.isFinite) {
+    function check(name, widths) {
+        const label = `${name} θ×${thetas.length} convention ${convention}`;
+        const outputs = gridMatchesPoints(label, widths,
+            (a, outs) => kernel[`_${name}_spectrum`](...gridAt(a, thetas), convention, ...gridStack(a), ...outs),
+            (a, li, outs) => kernel[`_${name}`](LAMBDAS[li], pointAngle(thetas, li), convention,
+                ...pointStack(a, li), ...outs));
+        assert.ok(outputs.flat().every(expected), label);
+    }
+    check('tmm_ellipsometry', [2]);
+    check('tmm_ellipsometry_jacobian', [N, N, 2]);
+}
+
 // ── Derivative and phase grids against their one-wavelength calls ──────────
 // Each over one angle per wavelength and over one angle for the whole grid.
 const FRACS = [0, 0.37, 1];
 function derivativeAndPhaseGrids(thetas, pol) {
-    const thetaAt = li => thetas[thetas.length > 1 ? li : 0];
+    const thetaAt = li => pointAngle(thetas, li);
     const tag = `θ×${thetas.length} pol ${pol}`;
     gridMatchesPoints(`tmm_jacobian_spectrum ${tag}`, [N, N, N, 3],
         (a, outs) => kernel._tmm_jacobian_spectrum(...gridAt(a, thetas), pol, ...gridStack(a), ...outs),
@@ -286,8 +302,13 @@ function derivativeAndPhaseGrids(thetas, pol) {
     }
 }
 for (const thetas of [THETAS, [30]]) {
-    for (const pol of [0, 1]) derivativeAndPhaseGrids(thetas, pol);
+    for (const code of [0, 1]) {
+        derivativeAndPhaseGrids(thetas, code);
+        ellipsometryGrids(thetas, code);
+    }
 }
+ellipsometryGrids(THETAS, -1, Number.isNaN);
+ellipsometryGrids([30], 2, Number.isNaN);
 
 // ── Deposition spectra and the growing stack, one angle per wavelength ──────
 // The grid against one-wavelength grids: outputs are [step][λ] for the

@@ -161,14 +161,15 @@ function perDen(response, [dB, dC], exponent) {
     return [cscale(cmul(dB, inverseDen), scale), cscale(cmul(dC, inverseDen), scale)];
 }
 
-// {dR, dT, dA} from (u, w) = d[B, C]/den:
-//   dr = 2η0 (c·u − b·w),   dt = −t (η0·u + w)
-// the chain rule dr = f (C dB − B dC), dt = −f (η0 dB + dC) with f = 2η0/den²,
-// written so that den is divided out once rather than squared. dA follows
-// layerAbsorptance: −(dR + dT) + g Im dr.
+// dr = 2η0 (C dB − B dC)/den², using (u, w) = d[B, C]/den to avoid den².
+function reflectionDerivative({ eta0, b, c }, u, w) {
+    return cmul(cmul([2, 0], eta0), csub(cmul(c, u), cmul(b, w)));
+}
+
+// dt = −t (η0·u + w). dA follows layerAbsorptance: −(dR + dT) + g Im dr.
 function responseDerivative(response, [u, w]) {
-    const { eta0, r, t, b, c, Tfac, g } = response;
-    const dr = cmul(cmul([2, 0], eta0), csub(cmul(c, u), cmul(b, w)));
+    const { eta0, r, t, Tfac, g } = response;
+    const dr = reflectionDerivative(response, u, w);
     const dR = 2 * creal(cmul(cconj(r), dr));
     const dt = cmul([-1, 0], cmul(t, cadd(cmul(eta0, u), w)));
     const dT = Tfac * 2 * creal(cmul(cconj(t), dt));
@@ -312,16 +313,32 @@ function layerMatrixDerivative({ delta, Q, P, S }) {
     ];
 }
 
+function layerDerivative({ data, Pre, preExp, Post, postExp }, response, k) {
+    const dV = cmatvec(Pre[k], cmatvec(layerMatrixDerivative(data[k]), Post[k + 1]));
+    return perDen(response, dV, preExp[k] + postExp[k + 1]);
+}
+
+// Ellipsometry needs the complex dr/dd itself, before taking the power derivative.
+export function reflectionJacobian(lambda_nm, theta_deg, pol, { n0, ns, layers }) {
+    const stack = derivativeStack({ lambda_nm, theta_deg, pol, n0, ns, layers });
+    const response = stackResponse(stack);
+    const dr = new Array(stack.N);
+    for (let k = 0; k < stack.N; k++) {
+        const [u, w] = layerDerivative(stack, response, k);
+        dr[k] = reflectionDerivative(response, u, w);
+    }
+    return { reflection: response.r, dr };
+}
+
 export function tmmThicknessJacobian(lambda_nm, theta_deg, pol, n0, ns, layers) {
     // Layers are used as given (index parity, see tmmNeedleScan).
     const stack = derivativeStack({ lambda_nm, theta_deg, pol, n0, ns, layers });
-    const { N, data, Pre, preExp, Post, postExp } = stack;
+    const { N } = stack;
     const response = stackResponse(stack);
 
     const dRdd = new Array(N), dTdd = new Array(N), dAdd = new Array(N);
     for (let k = 0; k < N; k++) {
-        const dV = cmatvec(Pre[k], cmatvec(layerMatrixDerivative(data[k]), Post[k + 1]));
-        const m = responseDerivative(response, perDen(response, dV, preExp[k] + postExp[k + 1]));
+        const m = responseDerivative(response, layerDerivative(stack, response, k));
         dRdd[k] = m.dR; dTdd[k] = m.dT; dAdd[k] = m.dA;
     }
 

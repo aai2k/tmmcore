@@ -1,8 +1,8 @@
 /**
  * Ellipsometric Ψ and Δ of an oxide on silicon, checked against closed forms.
  *
- * An ellipsometer measures the ratio of the p and s reflection coefficients,
- * ρ_p/ρ_s = tan Ψ·e^{iΔ}. As a transparent film grows on a known substrate the
+ * An ellipsometer measures the relative amplitude and phase of the p and s
+ * reflections. As a transparent film grows on a known substrate the
  * pair (Ψ, Δ) runs round a closed loop and returns to the bare-substrate point
  * after one period of thickness. Here the film is SiO2 on silicon, at 632.8 nm
  * and 70° in air, from zero thickness through one period.
@@ -16,9 +16,8 @@
  * of the reflected p direction that ellipsometry makes and thin-film work does
  * not, so that Δ is 180° at normal incidence. Δ is printed in 0-360°.
  *
- * tmmcore's r is the complex conjugate of Macleod's ρ, and phase() reports
- * phaseRad as minus the argument of r, which is φ with Macleod's sign. The
- * conjugation is therefore already made, and Δ = phaseRad_p − phaseRad_s + π.
+ * tmmcore's r is the complex conjugate of Macleod's ρ. Select 'azzam'
+ * to use Macleod's phase sign and include the reflected p direction.
  *
  * Indices at 632.8 nm:
  *   silicon   Aspnes and Studna, Phys. Rev. B 27, 985 (1983), interpolated
@@ -49,7 +48,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { phase } from '../src/js/index.js';
+import { ellipsometry as reflectionAngles } from '../src/js/index.js';
 import { linePlot } from './_plot.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -80,12 +79,8 @@ const wrap360 = deg => ((deg % 360) + 360) % 360;
 // Ψ and Δ in degrees for an oxide of thickness d (nm).
 function ellipsometry(d) {
     const stack = { incident: 1, substrate: { n: nSi, k: kSi }, layers: [{ n: nOx, d }] };
-    const s = phase(stack, LAMBDA, { pol: 's', angle: ANGLE }).r;
-    const p = phase(stack, LAMBDA, { pol: 'p', angle: ANGLE }).r;
-    return {
-        psi: toDegrees(Math.atan2(Math.sqrt(p.magnitudeSquared), Math.sqrt(s.magnitudeSquared))),
-        delta: wrap360(toDegrees(p.phaseRad - s.phaseRad + Math.PI)),
-    };
+    const { psiDeg, deltaDeg } = reflectionAngles(stack, LAMBDA, { angle: ANGLE, deltaConvention: 'azzam' });
+    return { psi: psiDeg, delta: deltaDeg };
 }
 
 // ── Check 1: the bare substrate, in Macleod's convention ─────────────────────

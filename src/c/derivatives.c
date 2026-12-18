@@ -4,7 +4,9 @@
  * Conventions are in tmm_internal.h.
  */
 
-#include "tmm_internal.h"
+#include "optics_internal.h"
+#include <limits.h>
+#include <stdint.h>
 
 /* ── Shared pieces of the derivative kernels ─────────────────────────────────
  * Port of the section of the same name in src/js/derivatives.js. Every prefix
@@ -97,18 +99,12 @@ static inline mat2 partMatrix(const deriv_stack *s, int k, cx delta, double thic
 
 /* Returns 1, or 0 with nothing left allocated when the working state could not
  * be allocated. */
-static int deriv_stack_build(const deriv_request *q, deriv_stack *out) {
-    deriv_stack s;
-    int N = q->N, pol = q->pol;
-    double lambda_nm = q->lambda_nm;
-    const double *layers = q->layers;
-    cx n0 = q->n0;
+static int deriv_stack_alloc(int N, deriv_stack *out) {
+    /* Pre is the largest allocation. The input triples use int offsets. */
+    if (N < 0 || N > INT_MAX / 3 || (size_t)N + 1 > SIZE_MAX / sizeof(mat2)) return 0;
+    deriv_stack s = {0};
     size_t count = (size_t)(N > 0 ? N : 1);
     s.N = N;
-    s.k0 = (2.0 * PI) / lambda_nm;
-    s.angle = incidence(q->theta_deg);
-    s.eta0 = layerAdmittance(n0, incidentCosTheta(n0, s.angle), pol);
-    s.substrate = substrateVector(q->ns, snellCosTheta(n0, s.angle, q->ns), pol);
     s.n         = (cx *)         malloc(sizeof(cx) * count);
     s.cosTheta  = (cx *)         malloc(sizeof(cx) * count);
     s.delta     = (cx *)         malloc(sizeof(cx) * count);
@@ -129,7 +125,21 @@ static int deriv_stack_build(const deriv_request *q, deriv_stack *out) {
         deriv_stack_free(&s);
         return 0;
     }
+    *out = s;
+    return 1;
+}
 
+/* Reuse the same arrays across samples and both polarizations. */
+static void deriv_stack_prepare(const deriv_request *q, deriv_stack *out) {
+    deriv_stack s = *out;
+    int N = q->N, pol = q->pol;
+    double lambda_nm = q->lambda_nm;
+    const double *layers = q->layers;
+    cx n0 = q->n0;
+    s.k0 = (2.0 * PI) / lambda_nm;
+    s.angle = incidence(q->theta_deg);
+    s.eta0 = layerAdmittance(n0, incidentCosTheta(n0, s.angle), pol);
+    s.substrate = substrateVector(q->ns, snellCosTheta(n0, s.angle, q->ns), pol);
     s.logScale = 0.0;
     for (int k = 0; k < N; k++) {
         double d = layers[3 * k + 2];
@@ -166,6 +176,11 @@ static int deriv_stack_build(const deriv_request *q, deriv_stack *out) {
         s.postExp[j] = s.postExp[j + 1] + rescaleVec(&s.Post[j]);
     }
     *out = s;
+}
+
+static int deriv_stack_build(const deriv_request *q, deriv_stack *out) {
+    if (!deriv_stack_alloc(q->N, out)) return 0;
+    deriv_stack_prepare(q, out);
     return 1;
 }
 
@@ -209,11 +224,15 @@ static inline vec2 per_den(const stack_response *s, vec2 v, int exponent) {
     return o;
 }
 
+static inline cx reflection_derivative(const stack_response *s, vec2 uw) {
+    return cmul(cmul(cmk(2.0, 0.0), s->eta0), csub(cmul(s->c, uw.x), cmul(s->b, uw.y)));
+}
+
 /* {dR,dT,dA} from (u, w) = d[B,C]/den: dr = 2η0 (c·u − b·w), dt = −t (η0·u + w),
  * the chain rule with f = 2η0/den² and den divided out once; dA = −(dR + dT)
  * + g Im dr, as layerAbsorptance. */
 static void response_derivative(const stack_response *s, vec2 uw, double *o) {
-    cx dr = cmul(cmul(cmk(2.0, 0.0), s->eta0), csub(cmul(s->c, uw.x), cmul(s->b, uw.y)));
+    cx dr = reflection_derivative(s, uw);
     double dR = 2.0 * (cmul(cconj(s->r), dr)).re;
     cx dt = cmul(cmk(-1.0, 0.0), cmul(s->t, cadd(cmul(s->eta0, uw.x), uw.y)));
     double dT = s->Tfac * 2.0 * (cmul(cconj(s->t), dt)).re;
@@ -230,6 +249,12 @@ static inline mat2 layerMatrixDerivative(cx delta, cx Q, generator_t G) {
     dM.c = cmul(negI, cmul(G.S, cD));
     dM.d = cmul(neg1, cmul(Q, sD));
     return dM;
+}
+
+static inline vec2 layer_over_den(const deriv_stack *s, const stack_response *resp, int k) {
+    mat2 dMk = layerMatrixDerivative(s->delta[k], s->Q[k], s->G[k]);
+    vec2 dV = cmatvec(s->Pre[k], cmatvec(dMk, s->Post[k + 1]));
+    return per_den(resp, dV, s->preExp[k] + s->postExp[k + 1]);
 }
 
 /* ── Exported: analytic thickness Jacobian for one (λ, θ, pol) ────────────────
@@ -251,10 +276,8 @@ static void jacobian_at(const deriv_request *q,
     base[0] = resp.R; base[1] = resp.T; base[2] = resp.A;
 
     for (int k = 0; k < N; k++) {
-        mat2 dMk = layerMatrixDerivative(s.delta[k], s.Q[k], s.G[k]);
-        vec2 dV = cmatvec(s.Pre[k], cmatvec(dMk, s.Post[k + 1]));
         double o[3];
-        response_derivative(&resp, per_den(&resp, dV, s.preExp[k] + s.postExp[k + 1]), o);
+        response_derivative(&resp, layer_over_den(&s, &resp, k), o);
         dRdd[k] = o[0]; dTdd[k] = o[1]; dAdd[k] = o[2];
     }
 
@@ -620,3 +643,5 @@ void tmm_hessian_spectrum(const double *lambdas, int nLam,
     }
     free(layers);
 }
+
+#include "ellipsometry_api.h"

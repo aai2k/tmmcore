@@ -62,6 +62,9 @@ For glass coated on both faces, put the glass between the coatings as a layer wi
 | `rta`, `rta_spectrum` | R, T and A |
 | `rta_spectrum_polarized` | R, T and A over a coherent band in just one polarization, `pol="s"` or `pol="p"` |
 | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with one coherence flag per layer |
+| `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | A reusable spectrum for trying different thicknesses |
+| `ellipsometry`, `ellipsometry_spectrum` | Reflection Ψ and Δ in degrees |
+| `ellipsometry_jacobian`, `ellipsometry_jacobian_spectrum` | Both angles and their thickness derivatives in degrees per nm |
 | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
 | `hessian`, `hessian_spectrum` | the same, and the second derivatives |
 | `needle_scan`, `needle_scan_spectrum` | the derivatives of R, T and A for inserting a thin layer anywhere in the stack |

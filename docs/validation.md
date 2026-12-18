@@ -18,7 +18,8 @@ Each check answers a different question, and none of them covers the others. Two
 | [JavaScript and WebAssembly](#javascript-against-webassembly) | each other | `node tests/equivalence.mjs` | worst $4.4\times10^{-16}$ in $R$, $T$, $A$ |
 | [Amplitudes and fields](api.md#amplitudes-and-fields) | shared results for 274 stacks, 90 field profiles and 90 admittance cases | `node tests/optics.mjs` | passes |
 | [Coefficient jets](api.md#coefficient-jets) | phase and thickness derivatives, including a 24 µm metal film divided into slices | `node tests/coefficients.mjs` | passes |
-| [Heap exhausted](#with-the-heap-exhausted) | the rule for a failed allocation: `NaN` outputs, or a status of 0 | `node tests/wasm_allocation.mjs` | 618 outputs of 17 kernels pass |
+| [Ellipsometry](api.md#ellipsometry) | complex reflection coefficients, finite differences and phase wraps | `node tests/ellipsometry.mjs` | both Δ conventions pass |
+| [Heap exhausted](#with-the-heap-exhausted) | the rule for a failed allocation: `NaN` outputs, or a status of 0 | `node tests/wasm_allocation.mjs` | 658 outputs of 22 kernels pass |
 | [The C, built natively](#the-c-built-natively) | compiler warnings, as errors | CI, with GCC, Clang and MSVC | no warnings |
 
 ## Against Essential Macleod
@@ -30,7 +31,7 @@ node tests/macleod.mjs
 ```
 
 ```
-Essential Macleod 11.09.0605: 10 designs, 74094 comparisons
+Essential Macleod 11.09.0605: 10 designs, 77702 comparisons
   worst R, T, A            1.4e-14  (js grazing 89° p 690 nm R)
   worst substrate-side R   2.1e-14  (js metal-mirror 70° p 510 nm Rback)
   worst phase              3.4e-12  (js frustrated-tir 30° p 530 nm r phase)
@@ -71,6 +72,8 @@ $R$, $T$ and $A$ are held to $10^{-12}$, phases, Psi and Delta to $10^{-10}$ deg
 Two places take another reference. Essential Macleod's reflection GDD and TOD lose digits where $r$ nears zero: the air gap at 30° passes through $r = 0$ near 529 nm, and at 530 nm its TOD is off by $2\times10^{-6}$ fs³. The reflection delays of that scan are held instead to the closed form for one film between identical media, from the characteristic matrix of Macleod's Eq. 2.113. Under an absorbing incident medium the two programs define $R$ and $T$ differently, as described [below](#an-absorbing-incident-medium): tmmcore's $r$ and $t$ are carried to Essential Macleod's through the surface admittance, and their GD, GDD and TOD through the frequency jets of $r$ and $t$.
 
 Python runs the same comparison in `python/tests/test_macleod.py`. All three use [coefficient jets](api.md#coefficient-jets) for the 2,952 delay values under absorbing incident media.
+
+For a transparent incident medium the JavaScript, WebAssembly and Python tests also compare the [reflection ellipsometry calls](api.md#ellipsometry) directly with the recorded Ψ and Δ. They select `azzam` and compare Δ modulo 360° so the crossing at 0° counts as a small difference.
 
 ## Against Byrnes' `tmm`
 
@@ -326,7 +329,7 @@ node tests/wasm_allocation.mjs
 
 ```
 heap exhausted at 2048 MiB of linear memory
-618 outputs of 17 kernels checked without memory
+658 outputs of 22 kernels checked without memory
 PASS : allocation failure
 ```
 

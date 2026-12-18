@@ -31,6 +31,7 @@ const PYTHON_KEYS = {
     phaseRad: 'phase_rad', phaseDeg: 'phase_deg', magnitudeSquared: 'magnitude_squared',
     dPhaseDeg: 'd_phase_deg', dGd: 'd_gd', dGdd: 'd_gdd', dTod: 'd_tod',
     dLogMagnitudeSquared: 'd_log_magnitude_squared',
+    psiDeg: 'psi_deg', deltaDeg: 'delta_deg', dPsiDd: 'd_psi_dd', dDeltaDd: 'd_delta_dd',
 };
 
 // A result as plain JSON values in the Python names.
@@ -60,6 +61,21 @@ const stackOf = rows => ({
 });
 const RTA_POLS = ['s', 'p', 'avg'];
 const GRID_ANGLES = [...ANGLES, LAMBDAS.map((_, i) => ANGLES[i])];
+
+for (const [rows, deltaConvention] of product(Object.values(STACKS), ['reversed', 'azzam'])) {
+    const stack = stackOf(rows);
+    const point = [stack, 550];
+    const band = [stack, LAMBDAS];
+    const angles = LAMBDAS.map((_, i) => 45 + i * 6);
+    const opts = { angle: 57, deltaConvention };
+    const grid = { angle: angles, deltaConvention };
+    const kwargs = { angle: 57, delta_convention: deltaConvention };
+    const sampled = { angle: angles, delta_convention: deltaConvention };
+    add('ellipsometry', point, kwargs, kernel.ellipsometry(...point, opts));
+    add('ellipsometry_jacobian', point, kwargs, kernel.ellipsometryJacobian(...point, opts));
+    add('ellipsometry_spectrum', band, sampled, kernel.ellipsometrySpectrum(...band, grid));
+    add('ellipsometry_jacobian_spectrum', band, sampled, kernel.ellipsometryJacobianSpectrum(...band, grid));
+}
 
 function preparedCases(args, kwargs, trials) {
     const mixed = args.length === 3;

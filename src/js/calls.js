@@ -8,6 +8,8 @@
  *   prepareRtaSpectrum                     reuse a wavelength grid with new thicknesses
  *   prepareRtaSpectrumMixed                same with a boolean per layer after the stack
  *   jacobian, jacobianSpectrum             with their thickness derivatives
+ *   ellipsometry, ellipsometrySpectrum     Ψ and Δ of the reflected light in degrees
+ *   ellipsometryJacobian, ellipsometryJacobianSpectrum   with their thickness derivatives
  *   hessian, hessianSpectrum               and the second derivatives
  *   needleScan, needleScanSpectrum         their derivatives for a thin layer inserted
  *   phase, phaseSpectrum                   phase, GD, GDD and TOD of r and t
@@ -22,6 +24,8 @@
  * call also takes one angle per wavelength. `pol` is 's', 'p' or 'avg' in the
  * R/T, derivative and needle calls, 'avg' when left out, which is the mean of
  * the s and p results. rtaSpectrumPolarized requires 's' or 'p' at any angle.
+ * Ellipsometry uses both polarizations and takes deltaConvention ('reversed'
+ * by default, or 'azzam') to choose the sign of Δ.
  * The phase calls take 's' or 'p' and may leave it out at
  * normal incidence, where the two are the same. In place of `angle` a phase
  * call takes `sine`, the sine of the angle of incidence as a jet in ω (jet.js),
@@ -56,6 +60,7 @@ import { withIncoherentMask } from './layers.js';
 
 const RTA_OPTIONS = ['angle', 'pol'];
 const FIELD_OPTIONS = [...RTA_OPTIONS, 'pointsPerLayer'];
+const ELLIPSOMETRY_OPTIONS = ['angle', 'deltaConvention'];
 const PHASE_OPTIONS = ['angle', 'sine', 'pol'];
 const NEEDLE_OPTIONS = ['angle', 'pol', 'candidates', 'fractions'];
 const MONITOR_OPTIONS = ['angle', 'top', 'thicknesses'];
@@ -88,6 +93,35 @@ function readPolarizedOptions(options, nLam) {
     const { pol } = options;
     if (pol !== 's' && pol !== 'p') throw new TypeError("pol must be 's' or 'p'");
     return { angle: readAngle(options.angle, nLam), pol };
+}
+
+function readEllipsometryOptions(options, nLam) {
+    checkOptions(options, ELLIPSOMETRY_OPTIONS);
+    const { deltaConvention = 'reversed' } = options;
+    if (deltaConvention !== 'reversed' && deltaConvention !== 'azzam') {
+        throw new TypeError("deltaConvention must be 'reversed' or 'azzam'");
+    }
+    return { angle: readAngle(options.angle, nLam), extra: deltaConvention };
+}
+
+// Both polarizations are needed together. Cached modules without these
+// exports use the JavaScript stack readers as well as the JS calculation.
+function ellipsometryCalls(kernels, gridOf) {
+    const point = derivatives => (stack, wavelength, options = {}) => {
+        const lambda = readWavelength(wavelength);
+        const { angle, extra: convention } = readEllipsometryOptions(options, null);
+        return kernels.point({ lambda, angle, convention, media: kernels.pointStack(stack) }, derivatives);
+    };
+    const spectrum = derivatives => (stack, wavelengths, options = {}) => {
+        const { grid, extra } = gridOf(stack, wavelengths, options, readEllipsometryOptions, kernels.gridStack);
+        return kernels.spectrum(grid, extra, derivatives);
+    };
+    return {
+        ellipsometry: point(false),
+        ellipsometrySpectrum: spectrum(false),
+        ellipsometryJacobian: point(true),
+        ellipsometryJacobianSpectrum: spectrum(true),
+    };
 }
 
 // The angle, or the incident sine as jets, and the polarization of a phase
@@ -338,6 +372,7 @@ export function stackCalls(kernels) {
         prepareRtaSpectrum: prepareGrid(allLayers),
         prepareRtaSpectrumMixed: (stack, incoherent, wavelengths, options = {}) =>
             prepareMasked({ stack, incoherent }, wavelengths, options),
+        ...ellipsometryCalls(kernels.ellipsometry, gridOf),
         jacobian: atOne(readRtaOptions, kernels.pointStack,
             (...args) => derivativeResult(kernels.jacobian(...args), true)),
         jacobianSpectrum: overGrid(readRtaOptions, kernels.gridStack,

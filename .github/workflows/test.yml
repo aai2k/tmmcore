@@ -31,6 +31,7 @@ jobs:
         run: |
           node --no-enable-sse4-1 tests/polarized.mjs
           node --no-enable-sse4-1 tests/prepared_spectrum.mjs
+          node --no-enable-sse4-1 tests/ellipsometry.mjs
           node --no-enable-sse4-1 tests/kernel_exports.mjs
 
       - name: Against an independent implementation

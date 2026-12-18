@@ -203,7 +203,7 @@ fn generator(
 }
 
 /// What every kernel shares at one wavelength, angle and polarization.
-struct DerivativeStack {
+pub(crate) struct DerivativeStack {
     wavelength_nm: f64,
     pol: Polarization,
     n0: Complex64,
@@ -399,9 +399,18 @@ impl Response {
         )
     }
 
+    fn layer_slope(&self, stack: &DerivativeStack, k: usize) -> (Complex64, Complex64) {
+        let v = stack.pre[k].apply(stack.layers[k].matrix_derivative().apply(stack.post[k + 1]));
+        self.per_den(v, stack.pre_exp[k] + stack.post_exp[k + 1])
+    }
+
+    fn reflection_slope(&self, (u, w): (Complex64, Complex64)) -> Complex64 {
+        Complex64::new(2.0, 0.0) * self.eta0 * (self.c * u - self.b * w)
+    }
+
     /// dR, dT and dA from `(u, w) = d[B, C] / den`.
     fn derivative(&self, (u, w): (Complex64, Complex64)) -> RtaDerivative {
-        let dr = Complex64::new(2.0, 0.0) * self.eta0 * (self.c * u - self.b * w);
+        let dr = self.reflection_slope((u, w));
         let d_r = 2.0 * (self.r.conj() * dr).re;
         let dt = -(self.t * (self.eta0 * u + w));
         let d_t = self.tfac * 2.0 * (self.t.conj() * dt).re;
@@ -424,8 +433,8 @@ impl Response {
         (u2, w2): (Complex64, Complex64),
     ) -> (f64, f64, f64) {
         let two_eta0 = Complex64::new(2.0, 0.0) * self.eta0;
-        let dr_i = two_eta0 * (self.c * ui - self.b * wi);
-        let dr_j = two_eta0 * (self.c * uj - self.b * wj);
+        let dr_i = self.reflection_slope((ui, wi));
+        let dr_j = self.reflection_slope((uj, wj));
         let g_i = self.eta0 * ui + wi;
         let g_j = self.eta0 * uj + wj;
         let inner = (wi * uj + self.c * u2) - (ui * wj + self.b * w2);
@@ -453,7 +462,7 @@ pub struct Jacobian {
     pub d_absorptance: Vec<f64>,
 }
 
-fn point_stack(
+pub(crate) fn point_stack(
     wavelength_nm: f64,
     angle_deg: f64,
     pol: Polarization,
@@ -469,6 +478,17 @@ fn point_stack(
     )
 }
 
+/// Complex r and dr/dd for ellipsometry, without the power or frequency derivatives.
+pub(crate) fn reflection_jacobian(
+    stack: DerivativeStack,
+) -> (Complex64, impl ExactSizeIterator<Item = Complex64>) {
+    let response = response(&stack);
+    let reflection = response.r;
+    let slopes =
+        (0..stack.len()).map(move |k| response.reflection_slope(response.layer_slope(&stack, k)));
+    (reflection, slopes)
+}
+
 fn jacobian_of(stack: &DerivativeStack) -> Jacobian {
     let n = stack.len();
     let response = response(stack);
@@ -479,8 +499,7 @@ fn jacobian_of(stack: &DerivativeStack) -> Jacobian {
         d_absorptance: Vec::with_capacity(n),
     };
     for k in 0..n {
-        let v = stack.pre[k].apply(stack.layers[k].matrix_derivative().apply(stack.post[k + 1]));
-        let d = response.derivative(response.per_den(v, stack.pre_exp[k] + stack.post_exp[k + 1]));
+        let d = response.derivative(response.layer_slope(stack, k));
         out.d_reflectance.push(d.d_reflectance);
         out.d_transmittance.push(d.d_transmittance);
         out.d_absorptance.push(d.d_absorptance);
@@ -803,7 +822,7 @@ pub struct HessianSpectrum {
     pub d2_absorptance: Vec<f64>,
 }
 
-fn grid_point<'a>(
+pub(crate) fn grid_point<'a>(
     wavelengths_nm: &'a [f64],
     angles_deg: &'a [f64],
     stack: &'a GridStack,

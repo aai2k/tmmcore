@@ -86,6 +86,10 @@ The phase calls take `'s'` or `'p'`. At normal incidence, where the two are the 
 
 For one spectrum use `rtaSpectrum(stack, wavelengths)`. If you want to vary the thicknesses, [`prepareRtaSpectrum`](api.md#trying-different-thicknesses) copies the materials and grid once. Each `evaluate` call takes a thickness in nm for every layer and returns the usual R, T and A arrays. The same calls work on a WebAssembly instance.
 
+## Ellipsometry
+
+Use [`ellipsometry(stack, 632.8, { angle: 70 })`](api.md#ellipsometry) for Ψ and Δ in reflection. `ellipsometryJacobianSpectrum` also returns their thickness derivatives over a band. The same methods work on a WebAssembly instance. See [oxide on silicon](examples.md#ellipsometry-of-an-oxide-on-silicon) for a complete example.
+
 ## Amplitudes and fields
 
 Use [`coefficients`, `interfaceAdmittances` and `fieldProfile`](api.md#amplitudes-and-fields) for complex amplitudes, the admittance at each interface and the electric field through a coating. Each method takes the same arguments on a WebAssembly instance.

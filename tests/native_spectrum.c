@@ -72,6 +72,7 @@ static int check(int pol, int threads, const double *mask, int require_parallel)
 }
 
 #include "native_prepared.h"
+#include "native_ellipsometry.h"
 
 static int rejected(int pol, int threads, const double *mask) {
     memset(actual, 0, sizeof actual);
@@ -101,6 +102,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Expected zero ranges and NaN results for invalid inputs\n");
         return 1;
     }
-    puts("PASS: threaded and prepared native spectra match point calls bit for bit");
-    return 0;
+    const int valid = check_ellipsometry_inputs();
+    puts(valid ? "PASS: native spectra, prepared trials and ellipsometry inputs"
+               : "FAIL: ellipsometry inputs and bare interface");
+    return !valid;
 }

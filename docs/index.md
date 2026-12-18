@@ -37,6 +37,7 @@ Calculate reflectance, transmittance and absorptance for a thin-film stack, from
 | Find R, T and A at one wavelength or across a band | [Power and spectra](api.md#r-t-and-a) |
 | Include light returning from the back of a thick plate | [Incoherent layers](api.md#incoherent-layers) |
 | Find complex amplitudes, interface admittances or the field inside the stack | [Amplitudes and fields](api.md#amplitudes-and-fields) |
+| Calculate reflection Ψ and Δ or fit layer thicknesses to measured angles | [Ellipsometry](api.md#ellipsometry) |
 | Differentiate the complex amplitudes | [Coefficient jets](api.md#coefficient-jets) |
 | Vary thicknesses or insert a layer | [Thickness derivatives](api.md#thickness-derivatives) and [needle scan](api.md#needle-scan) |
 | Calculate phase, group delay, GDD and TOD | [Phase and dispersion](api.md#phase-gd-gdd-and-tod) |

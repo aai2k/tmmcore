@@ -76,6 +76,10 @@ print(spectrum["R"])
 
 For a separate mask, use [`rta_mixed` or `rta_spectrum_mixed`](api.md#incoherent-layers).
 
+## Ellipsometry
+
+[`tmmcore.ellipsometry_spectrum(stack, wavelengths, angle=70)`](api.md#ellipsometry) returns `psi_deg` and `delta_deg`. When fitting thicknesses, use `ellipsometry_jacobian_spectrum` to get the same angles plus `d_psi_dd` and `d_delta_dd`. Each row is a wavelength and each column is a layer.
+
 ## Amplitudes and fields
 
 Use [`coefficients`, `interface_admittances` and `field_profile`](api.md#amplitudes-and-fields) for the complex amplitudes, the admittance at each interface and a depth profile through a coherent coating. The [coefficient jets](api.md#coefficient-jets) give frequency and thickness derivatives of the complex amplitudes.

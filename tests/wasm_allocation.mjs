@@ -113,6 +113,20 @@ const KERNELS = {
         call: out => kernel._tmm_jacobian_spectrum(lambdas, nLam, theta, 1, 0, n0Pairs, nsPairs, matNK,
             thick, N, ...out),
     },
+    tmm_ellipsometry_spectrum: {
+        sizes: [2 * nLam],
+        call: out => kernel._tmm_ellipsometry_spectrum(lambdas, nLam, theta, 1, 0, n0Pairs, nsPairs, matNK,
+            thick, N, ...out),
+    },
+    tmm_ellipsometry_jacobian: {
+        sizes: [N, N, 2],
+        call: out => kernel._tmm_ellipsometry_jacobian(550, 30, 0, 1, 0, 1.52, 0, layers, N, ...out),
+    },
+    tmm_ellipsometry_jacobian_spectrum: {
+        sizes: [nLam * N, nLam * N, 2 * nLam],
+        call: out => kernel._tmm_ellipsometry_jacobian_spectrum(lambdas, nLam, theta, 1, 0, n0Pairs, nsPairs,
+            matNK, thick, N, ...out),
+    },
     tmm_needle_scan: {
         sizes: [3, (N + 1) * nCand * 3, N * nFrac * nCand * 3],
         call: out => kernel._tmm_needle_scan(550, 30, 0, 1, 0, 1.52, 0, layers, N,

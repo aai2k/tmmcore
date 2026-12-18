@@ -1,6 +1,6 @@
 use crate::error::{Location, TmmError};
 use crate::stack::{check_index, check_thickness, solve};
-use crate::{Polarization, Rta};
+use crate::{Coefficients, Polarization, Rta};
 use num_complex::Complex64;
 
 /// A layer whose index is given at every wavelength of a grid.
@@ -148,8 +148,23 @@ impl<'a> Band<'a> {
         &self,
         polarizations: [Polarization; N],
     ) -> [PolarizedSpectrum; N] {
+        let mut out =
+            core::array::from_fn(|_| PolarizedSpectrum::with_capacity(self.wavelengths_nm.len()));
+        self.each_row(polarizations, |row| {
+            for (side, c) in out.iter_mut().zip(row) {
+                side.push(c.rta);
+            }
+        });
+        out
+    }
+
+    /// Visit the same scalar or SIMD coefficients for powers and ellipsometry.
+    pub fn each_row<const N: usize>(
+        &self,
+        polarizations: [Polarization; N],
+        mut visit: impl FnMut(&[Coefficients; N]),
+    ) {
         let n = self.wavelengths_nm.len();
-        let mut out = core::array::from_fn(|_| PolarizedSpectrum::with_capacity(n));
         let mut i = 0;
         while i < n {
             #[cfg(target_arch = "x86_64")]
@@ -160,30 +175,27 @@ impl<'a> Band<'a> {
                 };
                 if let Some(rows) = crate::lanes::solve(&chunk, polarizations) {
                     for row in &rows {
-                        for (side, c) in out.iter_mut().zip(row) {
-                            side.push(c.rta);
-                        }
+                        visit(row);
                     }
                     i += rows.len();
                     continue;
                 }
             }
             let angle_deg = self.angle(i);
-            for (pol, side) in polarizations.into_iter().zip(&mut out) {
+            let row = polarizations.map(|pol| {
                 let layers = self.layers().map(|(l, d)| (l.index[i], d));
-                let c = solve(
+                solve(
                     self.wavelengths_nm[i],
                     angle_deg,
                     pol,
                     self.stack.incident[i],
                     self.stack.substrate[i],
                     layers,
-                );
-                side.push(c.rta);
-            }
+                )
+            });
+            visit(&row);
             i += 1;
         }
-        out
     }
 }
 

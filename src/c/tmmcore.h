@@ -40,6 +40,39 @@ void tmm_coefficients(double lambda_nm, double theta_deg, int pol,
                       double n0_re, double n0_im, double ns_re, double ns_im,
                       const double *layers, int N, double *out);
 
+/* Coherent reflection ellipsometry. Convention 0 (Reversed) uses
+ * Delta = arg(-rp/rs) for tangential amplitudes. Convention 1 (Azzam)
+ * negates Delta and its derivatives. Other values give all NaNs.
+ * base[2] holds Psi in [0,90] and Delta in [0,360), both in degrees.
+ * If one reflection is zero, Delta and both slope arrays are NaN.
+ * If both are zero, Psi is also NaN. */
+void tmm_ellipsometry(double lambda_nm, double theta_deg, int convention,
+                      double n0_re, double n0_im, double ns_re, double ns_im,
+                      const double *layers, int N, double *base);
+
+/* Same inputs as tmm_rta_spectrum with convention after nTheta.
+ * base holds nLam pairs [Psi, Delta] in wavelength order. */
+void tmm_ellipsometry_spectrum(const double *lambdas, int nLam,
+                               const double *theta_deg, int nTheta, int convention,
+                               const double *n0arr, const double *nsarr,
+                               const double *matNK, const double *thick, int N, double *base);
+
+/* Same base values and two thickness Jacobians in degrees/nm. Delta
+ * slopes follow the continuous phase through a wrap. Each array has N
+ * entries per wavelength in [wavelength][layer] order. A layer of zero
+ * thickness has its right derivative. Negative or NaN thickness gives
+ * an absent layer with zero derivative. */
+void tmm_ellipsometry_jacobian(double lambda_nm, double theta_deg, int convention,
+                               double n0_re, double n0_im, double ns_re, double ns_im,
+                               const double *layers, int N,
+                               double *dPsiDd, double *dDeltaDd, double *base);
+
+void tmm_ellipsometry_jacobian_spectrum(const double *lambdas, int nLam,
+                                        const double *theta_deg, int nTheta, int convention,
+                                        const double *n0arr, const double *nsarr,
+                                        const double *matNK, const double *thick, int N,
+                                        double *dPsiDd, double *dDeltaDd, double *base);
+
 /* Returns the active layer count L or -1 on invalid input dimensions or
  * polarization. out[6 + 6*L]: incident and substrate admittances, L+1
  * interface admittances from front to substrate, then one admittance and

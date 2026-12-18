@@ -30,6 +30,8 @@ The electric field of s light is perpendicular to the plane of incidence. For p 
 
 The tilted admittances are $\tilde n\cos\theta$ for s and $\tilde n/\cos\theta$ for p. The complex reflection amplitudes therefore satisfy $r_p=r_s$ at normal incidence. The Fresnel convention used by Born and Wolf and by Byrnes' `tmm` reverses the reflected p direction. Changing conventions negates $r_p$ at every angle and shifts the ellipsometric $\Delta$ from $r_p/r_s$ by 180°. Macleod discusses this correction in §9.7.1, Eq. 9.36. See the [ellipsometry example](examples.md#ellipsometry-of-an-oxide-on-silicon) and the [amplitude comparison](validation.md#against-byrnes-tmm).
 
+The [ellipsometry calls](api.md#ellipsometry) include this 180° shift. With the default `reversed` convention, Δ is the argument of $-r_p/r_s$ for the amplitudes returned by `coefficients`. Use `azzam` for the opposite phase sign, as in Essential Macleod. Both report Δ in $[0°,360°)$ and give the same Ψ.
+
 The [electric field profile](api.md#amplitudes-and-fields) reports the squared semimajor axis of the field ellipse as well as the squared tangential and normal components. At oblique incidence these describe different quantities.
 
 ## Absorbing incident medium

@@ -16,6 +16,7 @@
  *                   layers: [{ n: 2.35, d: 58.5 }, { n: 1.46, d: 94.2 }] };
  *   rta(stack, 550).R                          R for natural light at 550 nm
  *   rtaSpectrum(stack, wavelengths, { angle: 45, pol: 's' }).R
+ *   ellipsometry(stack, 550, { angle: 65 })   Ψ and Δ in degrees
  *
  * Conventions, which matter more than anything else here:
  *   ñ = n + ik              k ≥ 0 for absorbing media
@@ -28,6 +29,7 @@
  */
 
 import { rtaKernel, rtaSpectrumKernel, prepareRtaSpectrumKernel, rtaSpectrumPolarizedKernel } from './rta.js';
+import { ellipsometryKernels } from './ellipsometry.js';
 import {
     tmmThicknessJacobian as jacobianKernel,
     tmmThicknessHessian as hessianKernel,
@@ -50,6 +52,7 @@ import { pointStack, gridStack, pairOf, pairsOver } from './stack.js';
 export const {
     rta, rtaSpectrum, rtaMixed, rtaSpectrumMixed, rtaSpectrumPolarized,
     prepareRtaSpectrum, prepareRtaSpectrumMixed,
+    ellipsometry, ellipsometrySpectrum, ellipsometryJacobian, ellipsometryJacobianSpectrum,
     jacobian, jacobianSpectrum,
     hessian, hessianSpectrum,
     needleScan, needleScanSpectrum,
@@ -63,6 +66,7 @@ export const {
     pointStack,
     gridStack,
     rta: rtaKernel,
+    ellipsometry: ellipsometryKernels,
     jacobian: (lambda, theta, pol, { n0, ns, layers }) => jacobianKernel(lambda, theta, pol, n0, ns, layers),
     hessian: (lambda, theta, pol, { n0, ns, layers }) => hessianKernel(lambda, theta, pol, n0, ns, layers),
     needleScan: (lambda, theta, pol, { n0, ns, layers }, { candidates, fractions }) =>

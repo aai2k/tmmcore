@@ -1,8 +1,7 @@
 /**
  * loader.js : loads the WebAssembly kernel and wraps an instance of it. A
- * TmmWasmInstance binds the kernel's exports, carries the bindings of
- * memory.js, rta.js, growing.js, derivatives.js, phase.js and jet.js, and
- * offers the package's calls on them.
+ * TmmWasmInstance binds the kernel's exports and exposes the same stack
+ * and jet calls as the JavaScript implementation.
  *
  * Acceleration is opt-in, and JavaScript is the fallback: initTmmWasmFromUrl()
  * resolves false when the `.wasm` cannot be fetched or instantiated,
@@ -19,6 +18,8 @@
 import { stackCalls } from '../js/calls.js';
 import { checkedStack, pairOf } from '../js/stack.js';
 import { prepareRtaSpectrumKernel } from '../js/rta.js';
+import { ellipsometryKernels } from '../js/ellipsometry.js';
+import { ellipsometryWasm } from './ellipsometry.js';
 import { memoryMethods } from './memory.js';
 import { wasmJetCalls } from './jet.js';
 import { opticsKernels } from './optics.js';
@@ -71,6 +72,9 @@ function wasmKernels(wasm) {
         ...opticsKernels(wasm),
         pointStack: instancePointStack,
         gridStack: instanceGridStack,
+        ellipsometry: wasm._tmm_ellipsometry
+            ? ellipsometryWasm(wasm, instancePointStack, instanceGridStack)
+            : ellipsometryKernels,
         rta: (lambda, theta, pol, media) => wasm._rta(lambda, theta, code(pol), media),
         jacobian: (lambda, theta, pol, media) => wasm._jacobian(lambda, theta, code(pol), media),
         hessian: (lambda, theta, pol, media) => wasm._hessian(lambda, theta, code(pol), media),
@@ -106,10 +110,12 @@ function wasmKernels(wasm) {
     };
 }
 
-// A cached 0.6.0 module has none of the handle functions. Keep its ordinary
-// calls on WASM and use JS for preparation. Reject incomplete handle APIs.
-const PREPARED_EXPORTS = [
-    'tmm_prepare_rta_spectrum', 'tmm_prepared_rta_spectrum_evaluate', 'tmm_prepared_rta_spectrum_free',
+// A cached module may predate either group. Use JS for an absent group
+// and reject an incomplete group without disabling the other WASM calls.
+const OPTIONAL_GROUPS = [
+    ['tmm_prepare_rta_spectrum', 'tmm_prepared_rta_spectrum_evaluate', 'tmm_prepared_rta_spectrum_free'],
+    ['tmm_ellipsometry', 'tmm_ellipsometry_spectrum',
+        'tmm_ellipsometry_jacobian', 'tmm_ellipsometry_jacobian_spectrum'],
 ];
 
 const KERNEL_EXPORTS = [
@@ -145,8 +151,10 @@ export class TmmWasmInstance {
         this.memory = ex.memory;
         this.malloc = ex.malloc || ex._malloc;
         this.free = ex.free || ex._free;
-        const names = PREPARED_EXPORTS.some(name => name in ex)
-            ? KERNEL_EXPORTS.concat(PREPARED_EXPORTS) : KERNEL_EXPORTS;
+        const names = [...KERNEL_EXPORTS];
+        for (const group of OPTIONAL_GROUPS) {
+            if (group.some(name => name in ex)) names.push(...group);
+        }
         const missing = names.filter(name => typeof ex[name] !== 'function');
         if (!this.malloc || !this.free) missing.push('malloc/free');
         if (missing.length) {

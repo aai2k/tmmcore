@@ -44,6 +44,9 @@ The [Rust examples](https://aai2k.github.io/tmmcore/rust-examples/) include a wa
 | `rta`, `rta_spectrum` | R, T and A, for one wavelength or a grid |
 | `rta_spectrum_polarized` | R, T and A over a coherent band in just one polarization, `Polarization::S` or `Polarization::P` |
 | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with a `bool` per layer, `true` for incoherent propagation |
+| `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | A reusable spectrum for trying different thicknesses |
+| `ellipsometry`, `ellipsometry_spectrum` | Reflection Ψ and Δ in degrees |
+| `ellipsometry_jacobian`, `ellipsometry_jacobian_spectrum` | Both angles and their thickness derivatives in degrees per nm |
 | `jacobian`, `jacobian_spectrum` | Powers and their derivatives in each layer's thickness |
 | `hessian`, `hessian_spectrum` | The Jacobian and second thickness derivatives |
 | `needle_scan`, `needle_scan_spectrum` | Power derivatives for the insertion of a thin candidate layer |

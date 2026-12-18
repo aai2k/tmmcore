@@ -34,6 +34,10 @@ For repeated calculations with the same materials, wavelengths and angles, [`pre
 
 Put the glass between its coatings in the layer slice, with the exit medium after the back coating. Pass one boolean per layer to [`rta_mixed` or `rta_spectrum_mixed`](api.md#incoherent-layers). Each `true` marks a layer whose fringes the measurement averages out. Use the [Rust examples](rust-examples.md) to run a single surface and a plate coated on both faces.
 
+## Ellipsometry
+
+Use [`ellipsometry` or `ellipsometry_spectrum`](api.md#ellipsometry) for Ψ and Δ in reflection. Set the angle and Δ convention in `EllipsometryOptions`. For a thickness fit, `ellipsometry_jacobian_spectrum` returns both angles and both derivatives in wavelength order, one derivative per layer.
+
 ## Phase and deposition
 
 For phase, give each medium as a [`Jet`](https://docs.rs/tmmcore/latest/tmmcore/struct.Jet.html) in angular frequency. Use `Jet::constant(index)` for a nondispersive medium. `PhaseOptions` takes an angle in degrees or the sine of the incident angle as a jet. Choose s or p if the angle is oblique. The grid calls return one result per wavelength, with `None` for an undefined side.

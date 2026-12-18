@@ -73,6 +73,8 @@ Pass one wavelength in nm for a point calculation, or an array of wavelengths fo
 | [`rtaMixed`, `rtaSpectrumMixed`](#incoherent-layers) | `rta_mixed`, `rta_spectrum_mixed` | `tmm_rta_mixed`, `tmm_rta_spectrum_mixed` | `rta_mixed`, `rta_spectrum_mixed` | R, T and A with incoherent layers |
 | [`prepareRtaSpectrum`, `prepareRtaSpectrumMixed`](#trying-different-thicknesses) | `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | `tmm_prepare_rta_spectrum` | `prepare_rta_spectrum`, `prepare_rta_spectrum_mixed` | Reusable spectrum for varying layer thicknesses |
 | [`coefficients`](#amplitudes-and-fields) | `coefficients` | `tmm_coefficients` | `coefficients` | Complex r and t, R, T and A |
+| [`ellipsometry`, `ellipsometrySpectrum`](#ellipsometry) | `ellipsometry`, `ellipsometry_spectrum` | `tmm_ellipsometry`, `tmm_ellipsometry_spectrum` | `ellipsometry`, `ellipsometry_spectrum` | Reflection Ψ and Δ |
+| [`ellipsometryJacobian`, `ellipsometryJacobianSpectrum`](#ellipsometry) | `ellipsometry_jacobian`, `ellipsometry_jacobian_spectrum` | `tmm_ellipsometry_jacobian`, `tmm_ellipsometry_jacobian_spectrum` | `ellipsometry_jacobian`, `ellipsometry_jacobian_spectrum` | Both angles and their thickness derivatives |
 | [`interfaceAdmittances`](#amplitudes-and-fields) | `interface_admittances` | `tmm_interface_admittances` | `interface_admittances` | Surface admittance at every interface |
 | [`fieldProfile`](#amplitudes-and-fields) | `field_profile` | `tmm_field_profile` | `field_profile` | Electric field intensity through the coating |
 | [`jacobian`, `jacobianSpectrum`](#thickness-derivatives) | `jacobian`, `jacobian_spectrum` | `tmm_jacobian`, `tmm_jacobian_spectrum` | `jacobian`, `jacobian_spectrum` | R, T and A, and their derivatives in each layer's thickness |
@@ -140,8 +142,9 @@ In the phase calls an index is a number, which is a constant index with no dispe
 | JavaScript, Python | | C |
 |---|---|---|
 | `angle` | Angle of incidence in degrees from the normal, 0 when left out. A grid call also takes one angle per wavelength. | `theta_deg`; in a grid call `nTheta` of them, 1 or `nLam` |
+| `deltaConvention`, `delta_convention` | [Ellipsometry](#ellipsometry) only. Use `reversed` (default) or `azzam` for the sign of Δ. | `convention`, 0 or 1 respectively |
 | `sine` | Phase calls only, in place of `angle`: the sine of the angle of incidence as a [jet](#indices-as-jets), one jet per wavelength in a grid call. For [an angle fixed outside the incident medium](#an-angle-fixed-outside-the-incident-medium). | `sinJet`, in a grid call `sinJets`, `nLam` × 8; `NULL` to use the angle |
-| `pol` | In the R/T, derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. `rtaSpectrumPolarized` requires `'s'` or `'p'`. In the amplitude, field, admittance and phase calls use `'s'` or `'p'`. It may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
+| `pol` | In the R/T, power derivative and needle calls `'s'`, `'p'` or `'avg'`, the mean of the two, which is the default. `rtaSpectrumPolarized` requires `'s'` or `'p'`. In the amplitude, field, admittance and phase calls use `'s'` or `'p'`. It may be left out at normal incidence, where the two are the same. The monitoring calls take none and return both. | `pol`, 0 for s and 1 for p. For `'avg'`, call with each and take the mean of the results. |
 | `candidates` | Needle calls only, and required there: the materials that could be inserted, a list of indices, each a number or `{ n, k }` as a medium is. | `candNs`, `nCand` × 2, `[n, k]` of each; in a grid call `candNK`, `nCand` × `nLam` × 2 |
 | `fractions` | Needle calls only: positions inside each layer, as fractions of its thickness from the incident side, where the needle is also tried. None when left out. | `fracs`, `nFrac` of them |
 | `top` | `monitorCurve` only, and required there: the index of the growing layer, a number or `{ n, k }` as a medium is. | `ng_re`, `ng_im` |
@@ -551,6 +554,103 @@ For one **coherent** stack, choose s or p at one wavelength. JavaScript and Pyth
 
 **Field normalization.** The incident wave has unit scalar amplitude. Its tangential electric field is 1 for s and $\cos\theta_0$ for p. The resultant `e2` is the squared semimajor axis of the local field ellipse. In a transparent incident medium the incident value is one. In an absorbing incident medium the p wave can itself be elliptical, so even a perfectly matched interface can give `e2` different from one.
 
+## Ellipsometry
+
+Use `ellipsometry` for reflection Ψ and Δ at one wavelength. The spectrum call evaluates the whole band at once. For a thickness fit, the Jacobian calls return both angles and both sets of analytic derivatives in the same pass.
+
+These calls take a **coherent** stack with the same indices and thicknesses as [R, T and A](#r-t-and-a). Supply one angle from the normal in degrees (default 0°) or, for a spectrum, one per wavelength. Both polarizations are computed internally. You can use sampled $n$ and $k$ directly, without frequency derivatives.
+
+=== "JavaScript"
+
+    ```js
+    import {
+        ellipsometry, ellipsometrySpectrum,
+        ellipsometryJacobian, ellipsometryJacobianSpectrum,
+    } from 'tmmcore';
+
+    const options = { angle: 70, deltaConvention: 'azzam' };
+    const { psiDeg, deltaDeg } = ellipsometry(stack, 632.8, options);
+    const angles = ellipsometrySpectrum(stack, wavelengths, options);
+    const point = ellipsometryJacobian(stack, 632.8, options);
+    const fit = ellipsometryJacobianSpectrum(stack, wavelengths, options);
+    ```
+
+    Each method also works on a WebAssembly instance. `psiDeg` and `deltaDeg` are numbers at one wavelength or `Float64Array`s for a spectrum. The Jacobian adds the layer count `N` and two `Float64Array`s, `dPsiDd` and `dDeltaDd`. Read layer `j` at index `j` for one wavelength or `i * fit.N + j` for wavelength `i`.
+
+=== "Python"
+
+    ```python
+    import tmmcore
+
+    options = dict(angle=70, delta_convention="azzam")
+    angles = tmmcore.ellipsometry(stack, 632.8, **options)
+    band = tmmcore.ellipsometry_spectrum(stack, wavelengths, **options)
+    point = tmmcore.ellipsometry_jacobian(stack, 632.8, **options)
+    fit = tmmcore.ellipsometry_jacobian_spectrum(stack, wavelengths, **options)
+    ```
+
+    Each dictionary contains `psi_deg` and `delta_deg` as floats or one-dimensional NumPy arrays. The Jacobian adds the layer count `N` and two arrays, `d_psi_dd` and `d_delta_dd`, of shape `(N,)` or `(n_wavelengths, N)`. For example, `fit["d_psi_dd"][:, 0]` gives the effect of the first layer on Ψ across the band.
+
+=== "Rust"
+
+    ```rust
+    use tmmcore::{
+        DeltaConvention, EllipsometryOptions, GridValues,
+        ellipsometry, ellipsometry_spectrum,
+        ellipsometry_jacobian, ellipsometry_jacobian_spectrum,
+    };
+
+    let point = EllipsometryOptions {
+        angle_deg: 70.0, delta_convention: DeltaConvention::Azzam,
+    };
+    let grid = EllipsometryOptions {
+        angle_deg: GridValues::Constant(70.0), delta_convention: DeltaConvention::Azzam,
+    };
+    let angles = ellipsometry(&stack, 632.8, point)?;
+    let slopes = ellipsometry_jacobian(&stack, 632.8, point)?;
+    let band = ellipsometry_spectrum(&spectral_stack, &wavelengths_nm, grid)?;
+    let fit = ellipsometry_jacobian_spectrum(&spectral_stack, &wavelengths_nm, grid)?;
+    ```
+
+    The point calls take a `Stack` and return `Ellipsometry` or `EllipsometryJacobian` on success. Grid calls take a `SpectralStack` and return `EllipsometrySpectrum` or `EllipsometryJacobianSpectrum`. The fields `psi_deg` and `delta_deg` are `f64` or `Vec<f64>`. The Jacobian adds `n_layers`, `d_psi_dd` and `d_delta_dd`. Index each derivative vector by layer or by `i * fit.n_layers + j` for wavelength `i` and layer `j`.
+
+=== "C"
+
+    ```c
+    void tmm_ellipsometry(double lambda_nm, double theta_deg, int convention,
+        double n0_re, double n0_im, double ns_re, double ns_im,
+        const double *layers, int N, double *base);
+    void tmm_ellipsometry_spectrum(const double *lambdas, int nLam,
+        const double *theta_deg, int nTheta, int convention,
+        const double *n0arr, const double *nsarr,
+        const double *matNK, const double *thick, int N, double *base);
+    void tmm_ellipsometry_jacobian(double lambda_nm, double theta_deg, int convention,
+        double n0_re, double n0_im, double ns_re, double ns_im,
+        const double *layers, int N, double *dPsiDd, double *dDeltaDd, double *base);
+    void tmm_ellipsometry_jacobian_spectrum(const double *lambdas, int nLam,
+        const double *theta_deg, int nTheta, int convention,
+        const double *n0arr, const double *nsarr,
+        const double *matNK, const double *thick, int N,
+        double *dPsiDd, double *dDeltaDd, double *base);
+    ```
+
+    Use the [usual C input arrays](c.md#a-spectrum). Allocate two doubles per wavelength in `base`, in the order `[Ψ, Δ]`. Allocate `N` doubles per wavelength in each derivative array. Wavelength `i`, layer `j` is at `i * N + j`.
+
+### Choosing a Δ convention
+
+Ψ is $\operatorname{atan2}(|r_p|, |r_s|)$ in degrees, between 0° and 90°. The [amplitudes](#amplitudes-and-fields) use the tangential electric field, so the ellipsometric ratio includes a minus sign. See Macleod, *Thin-Film Optical Filters*, 5th ed., Eqs. 14.17 and 16.2.
+
+| JavaScript and Python | Rust | C | Δ in degrees, wrapped into $[0°,360°)$ |
+|---|---|---|---|
+| `reversed` (default) | `DeltaConvention::Reversed` | `0` | $\arg r_p - \arg r_s + 180°$ |
+| `azzam` | `DeltaConvention::Azzam` | `1` | $\arg r_s - \arg r_p + 180°$ |
+
+The [oxide on silicon example](examples.md#ellipsometry-of-an-oxide-on-silicon) uses `azzam`. At normal incidence with nonzero reflection, both conventions give Ψ = 45° and Δ = 180°.
+
+Thickness derivatives are in **degrees per nm**. Changing convention reverses the Δ slope and leaves the Ψ slope unchanged. The Δ derivative follows the continuous phase through 360°. When fitting measurements, wrap the difference into $[-180°,180°)$ before using it as a residual.
+
+A zero-thickness layer keeps the derivative for growth from zero. A negative or NaN thickness contributes zero slope. If either reflection amplitude vanishes exactly, Δ and both sets of derivatives are NaN. Ψ is 0° for zero p reflection, 90° for zero s reflection and NaN if both vanish. The kernel recognizes an exactly uniform medium even at oblique incidence. Near a reflection zero, small changes can produce large Δ slopes.
+
 ## Thickness derivatives
 
 For coherent stacks the derivatives come directly from the characteristic-matrix product. They are the derivatives of what `rta` computes, [opaque layers](#opaque-layers) included, and [Accuracy checks](validation.md#derivatives-against-finite-differences) checks them against finite differences.
@@ -923,7 +1023,7 @@ The phase quantities and their exact derivatives in every layer's thickness.
 
 ### `phaseJacobianSpectrum`
 
-`phaseJacobian` at every wavelength of a grid, for fitting measured phase quantities such as group delay or ellipsometric Ψ and Δ.
+`phaseJacobian` at every wavelength of a grid, for fitting measured phase quantities such as group delay. For reflection Ψ and Δ, [ellipsometry](#ellipsometry) takes ordinary indices and calculates both polarizations directly.
 
 === "JavaScript"
 
@@ -1366,6 +1466,8 @@ An instance is not shared between threads, since there is no shared memory. Each
 |---|---|
 | `rta`, `rtaSpectrum`, `rtaSpectrumPolarized`, `rtaMixed`, `rtaSpectrumMixed`, `jacobian`, `jacobianSpectrum`, `hessian`, `hessianSpectrum`, `needleScan`, `needleScanSpectrum`, `phase`, `phaseSpectrum`, `phaseJacobian`, `phaseJacobianSpectrum`, `monitorCurve`, `depositionSpectra`, `growingStack` | the calls above, with the same arguments and results |
 | `coefficients`, `interfaceAdmittances`, `fieldProfile` | [amplitudes and fields](#amplitudes-and-fields) |
+| `ellipsometry`, `ellipsometrySpectrum`, `ellipsometryJacobian`, `ellipsometryJacobianSpectrum` | [reflection Ψ and Δ](#ellipsometry) |
+| `prepareRtaSpectrum`, `prepareRtaSpectrumMixed` | [reusable R, T and A spectra](#trying-different-thicknesses) |
 | `coefficientJets`, `coefficientThicknessJets`, `coefficientPhaseDispersion`, `coefficientPhaseThicknessDerivatives` | [coefficient jets](#coefficient-jets) |
 | `jetConstant` … `jetIsFinite`, `wavelengthOmegaJet`, `omegaFromLambdaNm` | the jet arithmetic |
 | `hasHessian()`, `hasPhase()`, `hasPhaseJacobianSpectrum()`, `hasGrowingKernels()`, `hasGrowingEval()` | always `true`: a module missing a kernel is refused when it loads |
