@@ -1,5 +1,4 @@
 use crate::error::{Location, TmmError};
-use crate::lanes::{self, Chunk};
 use crate::stack::{check_index, check_thickness, solve};
 use crate::{Polarization, Rta};
 use num_complex::Complex64;
@@ -120,20 +119,23 @@ pub(crate) fn channels<const N: usize>(
     let mut out = core::array::from_fn(|_| PolarizedSpectrum::with_capacity(n));
     let mut i = 0;
     while i < n {
-        let chunk = Chunk {
-            wavelengths_nm,
-            angles_deg,
-            stack,
-            start: i,
-        };
-        if let Some(rows) = lanes::solve(&chunk, polarizations) {
-            for row in &rows {
-                for (side, c) in out.iter_mut().zip(row) {
-                    side.push(c.rta);
+        #[cfg(target_arch = "x86_64")]
+        {
+            let chunk = crate::lanes::Chunk {
+                wavelengths_nm,
+                angles_deg,
+                stack,
+                start: i,
+            };
+            if let Some(rows) = crate::lanes::solve(&chunk, polarizations) {
+                for row in &rows {
+                    for (side, c) in out.iter_mut().zip(row) {
+                        side.push(c.rta);
+                    }
                 }
+                i += rows.len();
+                continue;
             }
-            i += rows.len();
-            continue;
         }
         let angle_deg = if angles_deg.len() > 1 {
             angles_deg[i]

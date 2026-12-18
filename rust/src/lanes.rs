@@ -2,10 +2,9 @@
 //! the processor has it (chosen at run time). Each lane holds one wavelength, and every lane does
 //! the scalar code's additions, multiplications and divisions in the scalar code's order, so it
 //! rounds as the scalar code does and a grid gives the numbers of its point calls bit for bit.
-//! What the arithmetic cannot do in lanes is taken lane by lane from the scalar code: the
-//! cosine of the angle in each medium (a complex square root through the polar form), the phase
-//! thickness and its cosine and sine. Those depend on the wavelength and the medium and not on
-//! the polarization, so one evaluation serves s and p, which the point call computes apart.
+//! For a transparent layer with propagating waves the angle and phase thickness can also be
+//! evaluated in lanes. The real sine and cosine are taken per wavelength. Each layer shares
+//! its phase between s and p, including when it needs the general complex calculation.
 //!
 //! A chunk with a layer at its critical angle in any lane, a case the scalar code treats apart,
 //! is left to the scalar code.
@@ -63,18 +62,14 @@ pub(crate) fn solve<const N: usize>(
     polarizations: [Polarization; N],
 ) -> Option<Vec<[Coefficients; N]>> {
     let left = chunk.wavelengths_nm.len() - chunk.start;
-    #[cfg(target_arch = "x86_64")]
-    {
-        if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: the processor has AVX2, checked above.
-            return unsafe { avx2::chunk(chunk, polarizations) }.map(Vec::from);
-        }
-        if left >= sse2::W {
-            // SAFETY: SSE2 is part of every x86_64 processor.
-            return unsafe { sse2::chunk(chunk, polarizations) }.map(Vec::from);
-        }
+    if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2, checked above.
+        return unsafe { avx2::chunk(chunk, polarizations) }.map(Vec::from);
     }
-    let _ = (left, polarizations);
+    if left >= sse2::W {
+        // SAFETY: SSE2 is part of every x86_64 processor.
+        return unsafe { sse2::chunk(chunk, polarizations) }.map(Vec::from);
+    }
     None
 }
 
@@ -246,6 +241,132 @@ macro_rules! kernel {
             };
         }
 
+        struct Phase {
+            cos_theta: C,
+            cos_d: C,
+            sin_d: C,
+            excess: [f64; W],
+        }
+
+        /// Quantities shared by all layers at these wavelengths and angles of incidence.
+        struct Rays {
+            k0: V,
+            transverse: C,
+            nr2: V,
+            room: V,
+        }
+
+        impl Rays {
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn new(
+                wavelengths: &[f64; W],
+                n0: &[Complex64; W],
+                incidence: &[Incidence; W],
+            ) -> Self {
+                let nr = load_c(n0).re;
+                let nr2 = mul(nr, nr);
+                let nc = mul(nr, load(&incidence.map(|a| a.cos0)));
+                let zero = splat(0.0);
+                Self {
+                    k0: div(splat(2.0 * std::f64::consts::PI), load(wavelengths)),
+                    transverse: mul_c(
+                        C { re: nr, im: zero },
+                        C {
+                            re: load(&incidence.map(|a| a.sin0)),
+                            im: zero,
+                        },
+                    ),
+                    nr2,
+                    room: sub(nr2, mul(splat(2.0), mul(nc, nc))),
+                }
+            }
+
+            /// Macleod, 5th ed., pp. 337-339, Eqs. 9.2 and 9.5. Use the ordinary Snell
+            /// expression only when no lane needs the grazing correction in `snell_cos_theta`.
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn transparent_phase(&self, n: C, thickness_nm: f64) -> Option<Phase> {
+                if !all_zero(n.im) {
+                    return None;
+                }
+                if any_above(self.room, 0.0)
+                    && !all_ge(abs(sub(mul(n.re, n.re), self.nr2)), self.room)
+                {
+                    return None;
+                }
+                let sin_theta = div_c(self.transverse, n);
+                let square = mul_c(sin_theta, sin_theta);
+                let re = sub(splat(1.0), square.re);
+                let im = sub(splat(0.0), square.im);
+                if !all_positive(re) || !all_zero(im) {
+                    return None;
+                }
+                // For positive x, atan2(±0, x) is ±0. Keep its sign and both square
+                // roots from arith::sqrt so the radius rounds exactly as at a point.
+                let cos_theta = C {
+                    re: sqrt(sqrt(mul(re, re))),
+                    im,
+                };
+                let scale = C {
+                    re: mul(self.k0, splat(thickness_nm)),
+                    im: splat(0.0),
+                };
+                let delta = mul_c(mul_c(n, scale), cos_theta);
+                if !all_zero(delta.im) || !all_ge(splat(f64::MAX), abs(delta.re)) {
+                    return None;
+                }
+                // cosh(±0) = 1 and sinh(±0) = ±0 in arith::cos_sin.
+                let phase = store(delta.re);
+                let sin = load(&phase.map(f64::sin));
+                let cos = load(&phase.map(f64::cos));
+                Some(Phase {
+                    cos_theta,
+                    cos_d: C {
+                        re: cos,
+                        im: mul(neg(sin), delta.im),
+                    },
+                    sin_d: C {
+                        re: sin,
+                        im: mul(cos, delta.im),
+                    },
+                    excess: [0.0; W],
+                })
+            }
+        }
+
+        #[inline]
+        #[target_feature(enable = $feature)]
+        fn general_phase<const NORMAL: bool>(
+            n: &[Complex64; W],
+            thickness_nm: f64,
+            wavelengths: &[f64; W],
+            n0: &[Complex64; W],
+            incidence: &[Incidence; W],
+        ) -> Option<Phase> {
+            let mut cos_theta = [crate::arith::ONE; W];
+            let mut cos_d = [crate::arith::ZERO; W];
+            let mut sin_d = cos_d;
+            let mut excess = [0.0; W];
+            for l in 0..W {
+                if !NORMAL {
+                    cos_theta[l] = snell_cos_theta(n0[l], incidence[l], n[l]);
+                    if at_critical_angle(cos_theta[l]) {
+                        return None;
+                    }
+                }
+                let (delta, held) = layer_phase(n[l], thickness_nm, wavelengths[l], cos_theta[l]);
+                (cos_d[l], sin_d[l]) = crate::arith::cos_sin(delta);
+                excess[l] = held;
+            }
+            Some(Phase {
+                cos_theta: load_c(&cos_theta),
+                cos_d: load_c(&cos_d),
+                sin_d: load_c(&sin_d),
+                excess,
+            })
+        }
+
         /// The requested coefficients of the `W` wavelengths of `chunk` from its start, or none
         /// where a layer is at its critical angle in a lane.
         #[target_feature(enable = $feature)]
@@ -294,33 +415,26 @@ macro_rules! kernel {
             });
             let mut matrices = [identity(); N];
             let mut scales = [[Product::new(); W]; N];
+            let rays = (!NORMAL).then(|| Rays::new(&wavelengths, &n0, &incidence));
             for layer in &stack.layers {
                 let d = layer.thickness_nm;
                 // Not positive, NaN included: the layer is absent.
                 if d.is_nan() || d <= 0.0 {
                     continue;
                 }
-                let mut n = [Complex64::new(0.0, 0.0); W];
-                let mut cos_theta = n;
-                let mut cos_d = n;
-                let mut sin_d = n;
-                let mut excess = [0.0; W];
-                for l in 0..W {
-                    n[l] = layer.index[at(l)];
-                    cos_theta[l] = if NORMAL {
-                        crate::arith::ONE
-                    } else {
-                        snell_cos_theta(n0[l], incidence[l], n[l])
-                    };
-                    if at_critical_angle(cos_theta[l]) {
-                        return None;
-                    }
-                    let (delta, held) = layer_phase(n[l], d, wavelengths[l], cos_theta[l]);
-                    (cos_d[l], sin_d[l]) = crate::arith::cos_sin(delta);
-                    excess[l] = held;
-                }
-                let (n, cos_theta) = (load_c(&n), load_c(&cos_theta));
-                let (cos_d, sin_d) = (load_c(&cos_d), load_c(&sin_d));
+                let indices = core::array::from_fn(|l| layer.index[at(l)]);
+                let n = load_c(&indices);
+                let Phase {
+                    cos_theta,
+                    cos_d,
+                    sin_d,
+                    excess,
+                } = rays
+                    .as_ref()
+                    .and_then(|r| r.transparent_phase(n, d))
+                    .or_else(|| {
+                        general_phase::<NORMAL>(&indices, d, &wavelengths, &n0, &incidence)
+                    })?;
                 // `layer::admittance`: n cos(theta) for s, n / cos(theta) for p.
                 for p in 0..N {
                     let eta = match polarizations[p] {
@@ -343,7 +457,6 @@ macro_rules! kernel {
     };
 }
 
-#[cfg(target_arch = "x86_64")]
 mod avx2 {
     use core::arch::x86_64::*;
 
@@ -415,10 +528,88 @@ mod avx2 {
         _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(a, _mm256_set1_pd(x))) != 0
     }
 
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn sqrt(a: V) -> V {
+        _mm256_sqrt_pd(a)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn neg(a: V) -> V {
+        _mm256_xor_pd(a, splat(-0.0))
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn all_zero(a: V) -> bool {
+        _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_EQ_OQ>(a, splat(0.0))) == (1 << W) - 1
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn all_positive(a: V) -> bool {
+        _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(a, splat(0.0))) == (1 << W) - 1
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn all_ge(a: V, b: V) -> bool {
+        _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_GE_OQ>(a, b)) == (1 << W) - 1
+    }
+
     kernel!("avx2");
+
+    #[cfg(test)]
+    #[target_feature(enable = "avx2")]
+    fn check_transparent_phase() {
+        let wavelengths = [425.0, 500.0, 575.0, 650.0];
+        let incident = [Complex64::new(1.5, 0.0); W];
+        let angles = [0.0, 30.0, 37.0, 89.999999].map(Incidence::new);
+        let rays = Rays::new(&wavelengths, &incident, &angles);
+        let mut film = [Complex64::new(2.2, 0.0); W];
+        film[2].im = -0.0;
+        let phase = rays.transparent_phase(load_c(&film), 90.0).unwrap();
+        let reference =
+            general_phase::<false>(&film, 90.0, &wavelengths, &incident, &angles).unwrap();
+        for (got, want) in [
+            (phase.cos_theta, reference.cos_theta),
+            (phase.cos_d, reference.cos_d),
+            (phase.sin_d, reference.sin_d),
+        ] {
+            assert_eq!(
+                store(got.re).map(f64::to_bits),
+                store(want.re).map(f64::to_bits)
+            );
+            assert_eq!(
+                store(got.im).map(f64::to_bits),
+                store(want.im).map(f64::to_bits)
+            );
+        }
+
+        // A single absorbing, evanescent, critical or grazing lane must use the general phase.
+        let cut = incident[1].re * angles[1].sin0;
+        for (i, index) in [
+            (0, Complex64::new(2.2, f64::MIN_POSITIVE)),
+            (1, Complex64::new(cut.next_down(), 0.0)),
+            (1, Complex64::new(cut, 0.0)),
+            (3, incident[3]),
+        ] {
+            let mut mixed = film;
+            mixed[i] = index;
+            assert!(rays.transparent_phase(load_c(&mixed), 90.0).is_none());
+        }
+    }
+
+    #[test]
+    fn transparent_phase_matches_general_phase_and_respects_its_limits() {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the AVX2 code is only called after the feature check.
+            unsafe { check_transparent_phase() };
+        }
+    }
 }
 
-#[cfg(target_arch = "x86_64")]
 mod sse2 {
     use core::arch::x86_64::*;
 
@@ -488,6 +679,36 @@ mod sse2 {
     #[target_feature(enable = "sse2")]
     fn any_above(a: V, x: f64) -> bool {
         _mm_movemask_pd(_mm_cmpgt_pd(a, _mm_set1_pd(x))) != 0
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn sqrt(a: V) -> V {
+        _mm_sqrt_pd(a)
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn neg(a: V) -> V {
+        _mm_xor_pd(a, splat(-0.0))
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn all_zero(a: V) -> bool {
+        _mm_movemask_pd(_mm_cmpeq_pd(a, splat(0.0))) == (1 << W) - 1
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn all_positive(a: V) -> bool {
+        _mm_movemask_pd(_mm_cmpgt_pd(a, splat(0.0))) == (1 << W) - 1
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn all_ge(a: V, b: V) -> bool {
+        _mm_movemask_pd(_mm_cmpge_pd(a, b)) == (1 << W) - 1
     }
 
     kernel!("sse2");
@@ -641,6 +862,10 @@ mod tests {
             ),
             ("Snell's divisor underflows or vanishes", singular),
             ("only some lanes held back or rescaled", opaque),
+            (
+                "transparent multilayer, oblique incidence",
+                grid(13, vec![37.0], air, &quarter),
+            ),
         ]
     }
 
@@ -656,17 +881,14 @@ mod tests {
                 };
                 let left = wavelengths.len() - start;
                 let mut widths: Vec<(usize, Option<Pairs>)> = Vec::new();
-                #[cfg(target_arch = "x86_64")]
-                {
-                    let both = [Polarization::S, Polarization::P];
-                    if left >= sse2::W {
-                        // SAFETY: SSE2 is part of every x86_64 processor.
-                        widths.push((sse2::W, unsafe { sse2::chunk(&chunk, both) }.map(Vec::from)));
-                    }
-                    if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
-                        // SAFETY: the processor has AVX2, checked above.
-                        widths.push((avx2::W, unsafe { avx2::chunk(&chunk, both) }.map(Vec::from)));
-                    }
+                let both = [Polarization::S, Polarization::P];
+                if left >= sse2::W {
+                    // SAFETY: SSE2 is part of every x86_64 processor.
+                    widths.push((sse2::W, unsafe { sse2::chunk(&chunk, both) }.map(Vec::from)));
+                }
+                if left >= avx2::W && std::arch::is_x86_feature_detected!("avx2") {
+                    // SAFETY: the processor has AVX2, checked above.
+                    widths.push((avx2::W, unsafe { avx2::chunk(&chunk, both) }.map(Vec::from)));
                 }
                 for (width, got) in widths {
                     let got =

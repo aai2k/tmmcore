@@ -57,6 +57,7 @@ mod field;
 mod grid;
 mod growing;
 mod jet;
+#[cfg(target_arch = "x86_64")]
 mod lanes;
 mod layer;
 mod mixed;
