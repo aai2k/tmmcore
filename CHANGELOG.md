@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.2.2
+
+- Use the same sine and cosine calculation for layer phases on Windows and Linux. A rounding difference could change which wavelength gave the lowest absorption or which layer an optimizer inserted next.
+
 ## JavaScript and Python 0.6.1, Rust 0.2.1
 
 - Calculate reflection Ψ and Δ at one wavelength or across a spectrum in JavaScript, WebAssembly, Python, Rust and C. The [ellipsometry Jacobians](docs/api.md#ellipsometry) return the angles and their analytic thickness derivatives in one call.
