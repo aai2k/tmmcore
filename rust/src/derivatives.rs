@@ -157,8 +157,7 @@ impl DerivativeLayer {
 
     /// `dM/dh`, taken of the matrix in the product (`delta` and `Q` as held).
     fn matrix_derivative(&self) -> Mat2 {
-        let cos_d = arith::cos(self.delta);
-        let sin_d = arith::sin(self.delta);
+        let (cos_d, sin_d) = arith::cos_sin(self.delta);
         let diagonal = -(self.q * sin_d);
         Mat2 {
             a: diagonal,
@@ -170,8 +169,7 @@ impl DerivativeLayer {
 
     /// `d^2 M / dh^2`.
     fn matrix_second_derivative(&self) -> Mat2 {
-        let cos_d = arith::cos(self.delta);
-        let sin_d = arith::sin(self.delta);
+        let (cos_d, sin_d) = arith::cos_sin(self.delta);
         let q2 = self.q * self.q;
         let diagonal = -(q2 * cos_d);
         Mat2 {

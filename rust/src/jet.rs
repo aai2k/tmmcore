@@ -147,9 +147,7 @@ impl Jet {
         let a = &self.0;
         let mut sine = [ZERO; JET_ORDER + 1];
         let mut cosine = [ZERO; JET_ORDER + 1];
-        let (re, im) = (a[0].re, a[0].im);
-        sine[0] = Complex64::new(re.sin() * im.cosh(), re.cos() * im.sinh());
-        cosine[0] = Complex64::new(re.cos() * im.cosh(), -re.sin() * im.sinh());
+        (cosine[0], sine[0]) = arith::cos_sin(a[0]);
         for order in 1..=JET_ORDER {
             let mut sine_sum = ZERO;
             let mut cosine_sum = ZERO;

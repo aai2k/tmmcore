@@ -29,18 +29,13 @@ pub(crate) fn sqrt(a: Complex64) -> Complex64 {
     Complex64::new(r * theta.cos(), r * theta.sin())
 }
 
-pub(crate) fn cos(a: Complex64) -> Complex64 {
-    Complex64::new(a.re.cos() * a.im.cosh(), -a.re.sin() * a.im.sinh())
-}
+/// Use the same phase rounding for scalar and vector calculations. System
+/// cosines can differ by one ulp and change which lossless sample wins a tie.
+pub(crate) use libm::sincos as phase_sin_cos;
 
-pub(crate) fn sin(a: Complex64) -> Complex64 {
-    Complex64::new(a.re.sin() * a.im.cosh(), a.re.cos() * a.im.sinh())
-}
-
-/// `(cos a, sin a)`, the same numbers as [`cos`] and [`sin`] from one call each of the four real
-/// functions they share.
+/// Complex cosine and sine of the layer phase, in matrix order.
 pub(crate) fn cos_sin(a: Complex64) -> (Complex64, Complex64) {
-    let (sin, cos) = (a.re.sin(), a.re.cos());
+    let (sin, cos) = phase_sin_cos(a.re);
     let (cosh, sinh) = (a.im.cosh(), a.im.sinh());
     (
         Complex64::new(cos * cosh, -sin * sinh),
@@ -115,6 +110,16 @@ pub(crate) fn rescale(m: &mut Mat2) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transparent_layer_phase_has_the_same_rounding_on_each_platform() {
+        // A 29.9 nm MgF2 film at 616 2/3 nm. The system cosines on Windows and
+        // Linux differ by one unit in the last place at this phase.
+        let phase = std::hint::black_box(0.419_575_086_791_612_54);
+        let (cos, sin) = cos_sin(Complex64::new(phase, 0.0));
+        assert_eq!(cos.re.to_bits(), 0x3fed_3971_7b9f_d98f);
+        assert_eq!(sin.re.to_bits(), 0x3fda_1263_d2f1_cdb8);
+    }
 
     #[test]
     fn rescale_leaves_small_matrices_alone() {

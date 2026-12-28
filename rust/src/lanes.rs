@@ -324,9 +324,9 @@ macro_rules! kernel {
                 if !all_ge(splat(f64::MAX), abs(delta.re)) {
                     return None;
                 }
-                let phase = store(delta.re);
-                let sin = load(&phase.map(f64::sin));
-                let cos = load(&phase.map(f64::cos));
+                let phase = store(delta.re).map(crate::arith::phase_sin_cos);
+                let sin = load(&phase.map(|(sin, _)| sin));
+                let cos = load(&phase.map(|(_, cos)| cos));
                 let (ch, sh, excess) = if all_zero(delta.im) {
                     // cosh(±0) = 1 and sinh(±0) = ±0 in arith::cos_sin.
                     (splat(1.0), delta.im, [0.0; W])
